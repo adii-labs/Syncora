@@ -1,0 +1,8 @@
+# Syncora v1.0.0 — Optional PC Packages
+# Core server (Trackpad, Keyboard/Voice, Clipboard, Files, Movies) needs ZERO pip packages!
+# Install these only if you want Live Screen Touch-Screen, Virtual Webcam, or Virtual Mic:
+
+pillow>=10.0.0
+numpy>=1.24.0
+pyvirtualcam>=0.11.0
+sounddevice>=0.4.6

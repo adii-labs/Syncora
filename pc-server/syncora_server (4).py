@@ -1,0 +1,812 @@
+"""
+Syncora v1.0.0 — Complete All-in-One Phone <-> PC Companion Server
+Zero mandatory dependencies! (Optional: Pillow/pyvirtualcam/sounddevice for Screen, Virtual Cam & Mic.)
+
+All 5 Modules Live in v1.0.0:
+  1. 1-Second QR + PIN Pairing, Wireless Trackpad, Voice/Unicode Keyboard, Two-Way Clipboard
+  2. Toggleable PC File Explorer on Phone, HTTP 206 Range Movie Streaming, Cast Phone Movie -> PC
+  3. Live PC Screen on Phone (Touch-Screen Mode) + Native Android Phone Storage Explorer on PC
+  4. Phone Camera & Mic -> PC Virtual Webcam (OBS Virtual Cam / MJPEG) & Virtual Mic (VB-Cable)
+  5. Live Phone Screen Mirroring + Control from PC & Multi-Monitor / Secondary Monitor Mode
+"""
+
+import argparse
+import asyncio
+import base64
+import hashlib
+import json
+import mimetypes
+import secrets
+import socket
+import struct
+import time
+import urllib.parse
+import webbrowser
+from pathlib import Path
+
+from av_bridge import SyncoraAVBridge
+from file_manager import SyncoraFileManager
+from qr_svg import make_qr_svg
+from screen_stream import HAS_PIL, capture_screen_jpeg, list_monitors
+from win_input import SyncoraInputEngine
+
+WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+SERVER_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SERVER_DIR.parent
+
+WEB_DIR = (REPO_ROOT / "web-client") if (REPO_ROOT / "web-client").is_dir() else (SERVER_DIR / "web")
+ASSETS_DIR = (REPO_ROOT / "assets") if (REPO_ROOT / "assets").is_dir() else (WEB_DIR / "assets")
+
+
+def get_lan_ip() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        if ip and not ip.startswith("127."):
+            return ip
+    except Exception:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+                return ip
+    except Exception:
+        pass
+    return "127.0.0.1"
+
+
+class WebSocketClient:
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, client_id: str, role: str, ip: str):
+        self.reader = reader
+        self.writer = writer
+        self.client_id = client_id
+        self.role = role
+        self.ip = ip
+        self.device_name = "Phone" if role == "phone" else "PC Dashboard"
+        self.phone_server_url = ""
+        self.phone_server_token = ""
+        self.connected_at = time.time()
+        self.closed = False
+        self._write_lock = asyncio.Lock()
+
+    async def send_text(self, message: str):
+        if self.closed:
+            return
+        payload = message.encode("utf-8")
+        header = bytearray([0x81])
+        length = len(payload)
+        if length < 126:
+            header.append(length)
+        elif length < 65536:
+            header.append(126)
+            header.extend(struct.pack("!H", length))
+        else:
+            header.append(127)
+            header.extend(struct.pack("!Q", length))
+        async with self._write_lock:
+            try:
+                self.writer.write(bytes(header) + payload)
+                await self.writer.drain()
+            except Exception:
+                self.closed = True
+
+    async def send_json(self, obj: dict):
+        await self.send_text(json.dumps(obj, ensure_ascii=False))
+
+    async def send_pong(self, payload: bytes):
+        if self.closed:
+            return
+        header = bytearray([0x8A, len(payload)])
+        async with self._write_lock:
+            try:
+                self.writer.write(bytes(header) + payload)
+                await self.writer.drain()
+            except Exception:
+                self.closed = True
+
+    async def recv_message(self):
+        fragments = bytearray()
+        while True:
+            try:
+                hdr = await self.reader.readexactly(2)
+            except (asyncio.IncompleteReadError, ConnectionError, OSError):
+                self.closed = True
+                return None
+            b1, b2 = hdr[0], hdr[1]
+            fin = (b1 & 0x80) != 0
+            opcode = b1 & 0x0F
+            masked = (b2 & 0x80) != 0
+            length = b2 & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", await self.reader.readexactly(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", await self.reader.readexactly(8))[0]
+            if length > 4 * 1024 * 1024:
+                self.closed = True
+                return None
+            mask_key = await self.reader.readexactly(4) if masked else None
+            payload = await self.reader.readexactly(length) if length > 0 else b""
+            if masked and mask_key:
+                payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+            if opcode == 0x8:
+                self.closed = True
+                return None
+            if opcode == 0x9:
+                await self.send_pong(payload[:125])
+                continue
+            if opcode == 0xA:
+                continue
+            if opcode in (0x1, 0x0):
+                fragments.extend(payload)
+                if fin:
+                    return fragments.decode("utf-8", errors="replace")
+
+
+class SyncoraServer:
+    def __init__(self, host: str = "0.0.0.0", port: int = 8765):
+        self.host = host
+        self.port = port
+        self.lan_ip = get_lan_ip()
+        self.hostname = socket.gethostname()
+        self.token = secrets.token_urlsafe(16)
+        self.pin = f"{secrets.randbelow(900000) + 100000}"
+        self.engine = SyncoraInputEngine()
+        self.files = SyncoraFileManager(REPO_ROOT)
+        self.av = SyncoraAVBridge()
+        # Phase 5: Phone Mirror state
+        self.phone_mirror_jpeg: bytes = b""
+        self.phone_mirror_ts: float = 0.0
+        self._mirror_event = asyncio.Event()
+
+        self.clients: dict[str, WebSocketClient] = {}
+        self.clipboard_history: list[dict] = []
+        self.last_clipboard: str = self.engine.get_clipboard()
+        self.activity_log: list[dict] = []
+        self._server = None
+        self._clip_task = None
+
+    @property
+    def pair_url(self) -> str:
+        return f"http://{self.lan_ip}:{self.port}/?token={self.token}"
+
+    @property
+    def base_url(self) -> str:
+        return f"http://{self.lan_ip}:{self.port}/"
+
+    def log_event(self, text: str, kind: str = "info"):
+        entry = {"ts": time.strftime("%H:%M:%S"), "text": text, "kind": kind}
+        self.activity_log.insert(0, entry)
+        self.activity_log = self.activity_log[:30]
+        asyncio.create_task(self.broadcast_dashboards({"type": "activity", "entry": entry}))
+
+    async def broadcast_dashboards(self, msg: dict):
+        dead = []
+        for cid, c in list(self.clients.items()):
+            if c.role == "dashboard":
+                await c.send_json(msg)
+                if c.closed:
+                    dead.append(cid)
+        for cid in dead:
+            self.clients.pop(cid, None)
+
+    async def broadcast_phones(self, msg: dict):
+        dead = []
+        for cid, c in list(self.clients.items()):
+            if c.role == "phone":
+                await c.send_json(msg)
+                if c.closed:
+                    dead.append(cid)
+        for cid in dead:
+            self.clients.pop(cid, None)
+
+    def get_connected_phones(self) -> list[dict]:
+        return [
+            {
+                "id": c.client_id, "name": c.device_name, "ip": c.ip,
+                "phone_server_url": c.phone_server_url, "phone_server_token": c.phone_server_token,
+                "connected_at": time.strftime("%H:%M:%S", time.localtime(c.connected_at)),
+            }
+            for c in self.clients.values() if c.role == "phone" and not c.closed
+        ]
+
+    async def notify_device_list(self):
+        await self.broadcast_dashboards({"type": "devices", "phones": self.get_connected_phones()})
+
+    def record_clipboard(self, text: str, source: str):
+        if not text:
+            return
+        entry = {"text": text, "source": source, "ts": time.strftime("%H:%M:%S")}
+        if self.clipboard_history and self.clipboard_history[0]["text"] == text:
+            return
+        self.clipboard_history.insert(0, entry)
+        self.clipboard_history = self.clipboard_history[:15]
+
+    async def clipboard_watcher(self):
+        while True:
+            try:
+                current = self.engine.get_clipboard()
+                if current and current != self.last_clipboard:
+                    self.last_clipboard = current
+                    self.record_clipboard(current, "pc")
+                    await self.broadcast_phones({"type": "clipboard_update", "text": current, "source": "pc", "history": self.clipboard_history})
+                    self.log_event(f"PC Clipboard synced ({len(current)} chars)", "clipboard")
+            except Exception:
+                pass
+            await asyncio.sleep(0.45)
+
+    def _is_local(self, peer_ip: str) -> bool:
+        return peer_ip in ("127.0.0.1", "::1", "localhost")
+
+    def _is_authorized(self, query: dict, peer_ip: str, allow_local: bool = False) -> bool:
+        if allow_local and self._is_local(peer_ip):
+            return True
+        tok = (query.get("token") or [""])[0]
+        pin = (query.get("pin") or [""])[0]
+        return secrets.compare_digest(tok, self.token) or secrets.compare_digest(pin, self.pin)
+
+    async def _send_http(self, writer, status: str, content_type: str, body: bytes, extra_headers=None):
+        headers = [f"HTTP/1.1 {status}", f"Content-Type: {content_type}", f"Content-Length: {len(body)}", "Cache-Control: no-store", "Connection: close"]
+        if extra_headers:
+            headers.extend(extra_headers)
+        writer.write(("\r\n".join(headers) + "\r\n\r\n").encode("utf-8") + body)
+        await writer.drain()
+
+    async def _send_json(self, writer, obj: dict, status: str = "200 OK"):
+        await self._send_http(writer, status, "application/json; charset=utf-8", json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+
+    async def _stream_file_response(self, writer, file_path: Path, range_header: str = "", as_download: bool = False):
+        if not file_path.exists() or not file_path.is_file():
+            await self._send_http(writer, "404 Not Found", "text/plain", b"File not found")
+            return
+        file_size = file_path.stat().st_size
+        mime = self.files.guess_mime(file_path)
+        start, end, is_partial = self.files.parse_range_header(range_header, file_size)
+        if start is None:
+            await self._send_http(writer, "416 Range Not Satisfiable", "text/plain", b"Invalid Range", extra_headers=[f"Content-Range: bytes */{file_size}"])
+            return
+        chunk_len = (end - start + 1) if file_size > 0 else 0
+        status = "206 Partial Content" if is_partial else "200 OK"
+        headers = [f"HTTP/1.1 {status}", f"Content-Type: {mime}", f"Content-Length: {chunk_len}", "Accept-Ranges: bytes", "Connection: close"]
+        if is_partial:
+            headers.append(f"Content-Range: bytes {start}-{end}/{file_size}")
+        if as_download:
+            headers.append(f"Content-Disposition: attachment; filename*=UTF-8''{urllib.parse.quote(file_path.name)}")
+        writer.write(("\r\n".join(headers) + "\r\n\r\n").encode("utf-8"))
+        await writer.drain()
+        if chunk_len == 0:
+            return
+        remaining = chunk_len
+        with open(file_path, "rb") as f:
+            f.seek(start)
+            while remaining > 0:
+                buf = f.read(min(65536, remaining))
+                if not buf:
+                    break
+                writer.write(buf)
+                await writer.drain()
+                remaining -= len(buf)
+
+    async def _stream_pc_screen_mjpeg(self, writer, fps: int = 10, quality: int = 60, max_width: int = 1280, monitor: int = 0):
+        fps = max(2, min(25, fps))
+        delay = 1.0 / fps
+        boundary = b"syncoraframe"
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=syncoraframe\r\nCache-Control: no-store, no-cache\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        try:
+            while True:
+                t0 = time.monotonic()
+                frame = await asyncio.to_thread(capture_screen_jpeg, max_width, quality, monitor)
+                if not frame:
+                    break
+                writer.write(b"--" + boundary + b"\r\nContent-Type: image/jpeg\r\n" + f"Content-Length: {len(frame)}\r\n\r\n".encode("utf-8") + frame + b"\r\n")
+                await writer.drain()
+                elapsed = time.monotonic() - t0
+                if elapsed < delay:
+                    await asyncio.sleep(delay - elapsed)
+        except (ConnectionError, OSError, asyncio.CancelledError):
+            pass
+
+    async def _stream_event_mjpeg(self, writer, boundary_str: str, get_frame, wait_event):
+        boundary = boundary_str.encode("utf-8")
+        writer.write(f"HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary={boundary_str}\r\nCache-Control: no-store, no-cache\r\nConnection: close\r\n\r\n".encode("utf-8"))
+        await writer.drain()
+        try:
+            while True:
+                frame = get_frame()
+                if not frame:
+                    await wait_event()
+                    frame = get_frame()
+                if frame:
+                    writer.write(b"--" + boundary + b"\r\nContent-Type: image/jpeg\r\n" + f"Content-Length: {len(frame)}\r\n\r\n".encode("utf-8") + frame + b"\r\n")
+                    await writer.drain()
+                await wait_event()
+        except (ConnectionError, OSError, asyncio.CancelledError):
+            pass
+
+    async def _receive_stream_upload(self, reader: asyncio.StreamReader, content_length: int, dest: Path) -> int:
+        written = 0
+        with open(dest, "wb") as f:
+            while written < content_length:
+                chunk = await reader.read(min(65536, content_length - written))
+                if not chunk:
+                    break
+                f.write(chunk)
+                written += len(chunk)
+        return written
+
+    async def handle_connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        peer = writer.get_extra_info("peername")
+        peer_ip = peer[0] if peer else "unknown"
+        try:
+            request_line = await asyncio.wait_for(reader.readline(), timeout=10.0)
+            if not request_line:
+                writer.close()
+                return
+            parts = request_line.decode("utf-8", errors="replace").strip().split(" ")
+            if len(parts) < 2:
+                writer.close()
+                return
+            method, target = parts[0].upper(), parts[1]
+
+            headers = {}
+            while True:
+                line = await asyncio.wait_for(reader.readline(), timeout=5.0)
+                if not line or line in (b"\r\n", b"\n"):
+                    break
+                if b":" in line:
+                    k, v = line.decode("utf-8", errors="replace").split(":", 1)
+                    headers[k.strip().lower()] = v.strip()
+
+            content_length = int(headers.get("content-length", "0") or "0")
+            parsed = urllib.parse.urlsplit(target)
+            path = parsed.path
+            query = urllib.parse.parse_qs(parsed.query)
+
+            # WebSocket Upgrade
+            if headers.get("upgrade", "").lower() == "websocket" and path == "/ws":
+                role = (query.get("role") or ["phone"])[0]
+                if not self._is_authorized(query, peer_ip, allow_local=(role == "dashboard")):
+                    await self._send_http(writer, "401 Unauthorized", "text/plain", b"Invalid PIN or Token")
+                    writer.close()
+                    return
+                ws_key = headers.get("sec-websocket-key", "")
+                accept = base64.b64encode(hashlib.sha1((ws_key + WS_MAGIC).encode()).digest()).decode()
+                writer.write(f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n".encode("utf-8"))
+                await writer.drain()
+                await self.handle_ws(reader, writer, role, peer_ip)
+                return
+
+            # ---------------- API: Info & Auth ----------------
+            if path == "/api/info":
+                is_local = self._is_local(peer_ip)
+                info = {
+                    "app": "Syncora",
+                    "phase": "v1.0.0 — Complete All-in-One Suite",
+                    "version": "1.0.0",
+                    "hostname": self.hostname,
+                    "lan_ip": self.lan_ip,
+                    "port": self.port,
+                    "base_url": self.base_url,
+                    "screen_stream_ready": HAS_PIL,
+                    "monitors": list_monitors(),
+                    "av_status": self.av.get_status(),
+                    "phone_mirror_live": (time.time() - self.phone_mirror_ts < 4.0) and bool(self.phone_mirror_jpeg),
+                    "phones": self.get_connected_phones(),
+                    "activity": self.activity_log,
+                    "file_settings": self.files.get_settings(),
+                }
+                if is_local:
+                    info["pin"] = self.pin
+                    info["token"] = self.token
+                    info["pair_url"] = self.pair_url
+                await self._send_json(writer, info)
+                writer.close()
+                return
+
+            if path == "/api/verify":
+                ok = self._is_authorized(query, peer_ip, allow_local=False)
+                await self._send_json(writer, {"ok": ok, "token": self.token if ok else "", "hostname": self.hostname}, status="200 OK" if ok else "401 Unauthorized")
+                writer.close()
+                return
+
+            if path == "/api/qr.svg":
+                await self._send_http(writer, "200 OK", "image/svg+xml; charset=utf-8", make_qr_svg(self.pair_url, fg="#0a0f1f", bg="#ffffff").encode("utf-8"))
+                writer.close()
+                return
+
+            # ---------------- API: Phase 5 Phone Mirroring ----------------
+            if path == "/api/phone-mirror/frame" and method == "POST":
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_http(writer, "401 Unauthorized", "text/plain", b"Unauthorized")
+                    writer.close()
+                    return
+                body = await reader.readexactly(content_length) if content_length > 0 else b""
+                was_live = (time.time() - self.phone_mirror_ts < 4.0) and bool(self.phone_mirror_jpeg)
+                self.phone_mirror_jpeg = body
+                self.phone_mirror_ts = time.time()
+                self._mirror_event.set()
+                self._mirror_event.clear()
+                if not was_live:
+                    self.log_event("Phone Screen Mirror started on PC", "mirror")
+                    await self.broadcast_dashboards({"type": "phone_mirror_status", "live": True})
+                await self._send_json(writer, {"ok": True})
+                writer.close()
+                return
+
+            if path == "/api/phone-mirror/mjpeg":
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_http(writer, "401 Unauthorized", "text/plain", b"Unauthorized")
+                    writer.close()
+                    return
+                async def _wait_mirror():
+                    try:
+                        await asyncio.wait_for(self._mirror_event.wait(), timeout=1.5)
+                    except asyncio.TimeoutError:
+                        pass
+                await self._stream_event_mjpeg(writer, "syncoramirror", lambda: self.phone_mirror_jpeg, _wait_mirror)
+                writer.close()
+                return
+
+            # ---------------- API: Phase 4 Virtual Webcam & Mic ----------------
+            if path == "/api/av/status":
+                await self._send_json(writer, self.av.get_status())
+                writer.close()
+                return
+
+            if path == "/api/av/frame" and method == "POST":
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_http(writer, "401 Unauthorized", "text/plain", b"Unauthorized")
+                    writer.close()
+                    return
+                body = await reader.readexactly(content_length) if content_length > 0 else b""
+                was_live = self.av.cam_active
+                self.av.push_camera_frame(body)
+                if not was_live:
+                    self.log_event("Phone Camera live stream started", "av")
+                    await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
+                await self._send_json(writer, {"ok": True, "frames": self.av.frame_count})
+                writer.close()
+                return
+
+            if path == "/api/av/mic" and method == "POST":
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_http(writer, "401 Unauthorized", "text/plain", b"Unauthorized")
+                    writer.close()
+                    return
+                sr = int((query.get("sr") or ["16000"])[0])
+                body = await reader.readexactly(content_length) if content_length > 0 else b""
+                lvl = self.av.push_mic_pcm(body, sample_rate=sr)
+                await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
+                await self._send_json(writer, {"ok": True, "level": lvl})
+                writer.close()
+                return
+
+            if path == "/api/av/cam.mjpeg":
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_http(writer, "401 Unauthorized", "text/plain", b"Unauthorized")
+                    writer.close()
+                    return
+                await self._stream_event_mjpeg(writer, "syncoracam", lambda: self.av.latest_jpeg, lambda: self.av.wait_next_frame(1.2))
+                writer.close()
+                return
+
+            # ---------------- API: Phase 3 & 5 Multi-Monitor PC Screen ----------------
+            if path == "/api/screen/monitors":
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_json(writer, {"error": "Unauthorized"}, "401 Unauthorized")
+                    writer.close()
+                    return
+                await self._send_json(writer, {"monitors": list_monitors()})
+                writer.close()
+                return
+
+            if path == "/api/screen/frame":
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_http(writer, "401 Unauthorized", "text/plain", b"Unauthorized")
+                    writer.close()
+                    return
+                q = int((query.get("q") or ["65"])[0])
+                w = int((query.get("w") or ["1280"])[0])
+                mon = int((query.get("monitor") or ["0"])[0])
+                frame = await asyncio.to_thread(capture_screen_jpeg, w, q, mon)
+                if not frame:
+                    await self._send_http(writer, "503 Service Unavailable", "text/plain", b"Install Pillow for Screen Streaming")
+                else:
+                    await self._send_http(writer, "200 OK", "image/jpeg", frame)
+                writer.close()
+                return
+
+            if path == "/api/screen/mjpeg":
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_http(writer, "401 Unauthorized", "text/plain", b"Unauthorized")
+                    writer.close()
+                    return
+                fps = int((query.get("fps") or ["10"])[0])
+                q = int((query.get("q") or ["60"])[0])
+                w = int((query.get("w") or ["1280"])[0])
+                mon = int((query.get("monitor") or ["0"])[0])
+                self.log_event(f"Phone streaming PC Monitor #{mon + 1}", "screen")
+                await self._stream_pc_screen_mjpeg(writer, fps=fps, quality=q, max_width=w, monitor=mon)
+                writer.close()
+                return
+
+            # ---------------- API: Phase 2 Settings & Files ----------------
+            if path == "/api/settings" and method == "POST":
+                if not self._is_local(peer_ip):
+                    await self._send_json(writer, {"error": "Local PC Dashboard only"}, "403 Forbidden")
+                    writer.close()
+                    return
+                body = await reader.readexactly(content_length) if content_length > 0 else b"{}"
+                data = json.loads(body.decode("utf-8") or "{}")
+                updated = self.files.update_settings(enabled=data.get("pc_files_enabled"), scope=data.get("scope"), custom_root=data.get("custom_root"))
+                self.log_event(f"PC File Access turned {'ON' if updated['pc_files_enabled'] else 'OFF'}", "files")
+                await self.broadcast_phones({"type": "file_settings_changed", "settings": updated})
+                await self._send_json(writer, updated)
+                writer.close()
+                return
+
+            if path == "/api/files/list":
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_json(writer, {"error": "Unauthorized"}, "401 Unauthorized")
+                    writer.close()
+                    return
+                try:
+                    await self._send_json(writer, self.files.list_directory((query.get("path") or [""])[0]))
+                except (PermissionError, FileNotFoundError) as e:
+                    await self._send_json(writer, {"enabled": self.files.enabled, "error": str(e), "items": []}, "403 Forbidden")
+                writer.close()
+                return
+
+            if path in ("/api/files/stream", "/api/files/download"):
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_http(writer, "401 Unauthorized", "text/plain", b"Unauthorized")
+                    writer.close()
+                    return
+                req_path = (query.get("path") or [""])[0]
+                allow_received = self._is_local(peer_ip) or ((query.get("cast") or [""])[0] == "1")
+                if not self.files.enabled and not allow_received:
+                    await self._send_http(writer, "403 Forbidden", "text/plain", b"PC File Access is OFF")
+                    writer.close()
+                    return
+                try:
+                    fp = self.files.resolve_safe_path(req_path, allow_received=allow_received)
+                    await self._stream_file_response(writer, fp, range_header=headers.get("range", ""), as_download=(path == "/api/files/download"))
+                except PermissionError as e:
+                    await self._send_http(writer, "403 Forbidden", "text/plain", str(e).encode("utf-8"))
+                writer.close()
+                return
+
+            if path == "/api/files/mkdir" and method == "POST":
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_json(writer, {"error": "Unauthorized"}, "401 Unauthorized")
+                    writer.close()
+                    return
+                body = await reader.readexactly(content_length) if content_length > 0 else b"{}"
+                data = json.loads(body.decode("utf-8") or "{}")
+                try:
+                    created = self.files.make_dir(data.get("path", ""), data.get("name", "New Folder"))
+                    await self._send_json(writer, {"ok": True, "path": created})
+                except Exception as e:
+                    await self._send_json(writer, {"ok": False, "error": str(e)}, "400 Bad Request")
+                writer.close()
+                return
+
+            if path in ("/api/files/upload", "/api/cast/phone-media") and method == "POST":
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_json(writer, {"error": "Unauthorized"}, "401 Unauthorized")
+                    writer.close()
+                    return
+                is_cast = (path == "/api/cast/phone-media")
+                req_path = (query.get("path") or [""])[0]
+                fname = urllib.parse.unquote((query.get("filename") or [headers.get("x-filename", "upload.bin")])[0])
+                try:
+                    dest = self.files.get_upload_destination(req_path, fname, for_cast=is_cast)
+                    written = await self._receive_stream_upload(reader, content_length, dest)
+                    if is_cast:
+                        stream_url = f"/api/files/stream?path={urllib.parse.quote(str(dest))}&cast=1"
+                        await self.broadcast_dashboards({"type": "cast_media", "name": dest.name, "url": stream_url, "mime": self.files.guess_mime(dest)})
+                        self.log_event(f"Casting Phone Movie on PC: {dest.name}", "media")
+                    else:
+                        self.log_event(f"Received file from Phone: {dest.name}", "files")
+                    await self._send_json(writer, {"ok": True, "path": str(dest), "name": dest.name, "bytes": written})
+                except Exception as e:
+                    await self._send_json(writer, {"ok": False, "error": str(e)}, "400 Bad Request")
+                writer.close()
+                return
+
+            # ---------------- Static UI & Assets ----------------
+            if path == "/dashboard":
+                await self._send_http(writer, "200 OK", "text/html; charset=utf-8", (WEB_DIR / "dashboard.html").read_bytes())
+                writer.close()
+                return
+
+            if path in ("/", "/index.html", "/phone"):
+                await self._send_http(writer, "200 OK", "text/html; charset=utf-8", (WEB_DIR / "phone.html").read_bytes())
+                writer.close()
+                return
+
+            if path.startswith("/assets/"):
+                rel = path[len("/assets/"):]
+                asset_path = (ASSETS_DIR / rel).resolve()
+                if str(asset_path).startswith(str(ASSETS_DIR.resolve())) and asset_path.is_file():
+                    ctype, _ = mimetypes.guess_type(str(asset_path))
+                    await self._send_http(writer, "200 OK", ctype or "application/octet-stream", asset_path.read_bytes())
+                    writer.close()
+                    return
+
+            await self._send_http(writer, "404 Not Found", "text/plain", b"Not Found")
+            writer.close()
+        except Exception:
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    async def handle_ws(self, reader, writer, role: str, peer_ip: str):
+        cid = secrets.token_hex(6)
+        client = WebSocketClient(reader, writer, cid, role, peer_ip)
+        self.clients[cid] = client
+
+        if role == "phone":
+            self.log_event(f"Phone connected ({peer_ip})", "connect")
+            await self.notify_device_list()
+            await client.send_json({
+                "type": "welcome", "hostname": self.hostname,
+                "clipboard": self.last_clipboard, "history": self.clipboard_history,
+                "file_settings": self.files.get_settings(), "screen_stream_ready": HAS_PIL,
+                "monitors": list_monitors(),
+            })
+        else:
+            await client.send_json({
+                "type": "init_dashboard", "phones": self.get_connected_phones(),
+                "activity": self.activity_log, "file_settings": self.files.get_settings(),
+                "av_status": self.av.get_status(),
+                "phone_mirror_live": (time.time() - self.phone_mirror_ts < 4.0) and bool(self.phone_mirror_jpeg),
+            })
+
+        try:
+            while not client.closed:
+                raw = await client.recv_message()
+                if raw is None:
+                    break
+                try:
+                    msg = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                await self.dispatch_ws_message(client, msg)
+        finally:
+            self.clients.pop(cid, None)
+            try:
+                writer.close()
+            except Exception:
+                pass
+            if role == "phone":
+                self.av.stop_camera()
+                self.av.stop_mic()
+                await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
+                self.log_event(f"Phone disconnected ({client.device_name})", "disconnect")
+                await self.notify_device_list()
+
+    async def dispatch_ws_message(self, client: WebSocketClient, msg: dict):
+        mtype = msg.get("type", "")
+        if mtype == "ping":
+            await client.send_json({"type": "pong", "t": msg.get("t", 0)})
+            return
+        if mtype == "phone_control" and client.role == "dashboard":
+            # Forward PC Dashboard click/swipe/back/home command directly to connected Android Phone
+            await self.broadcast_phones(msg)
+            return
+        if mtype == "hello":
+            client.device_name = str(msg.get("device_name", "Phone"))[:40]
+            if msg.get("phone_server_url"):
+                client.phone_server_url = str(msg["phone_server_url"])[:120]
+                client.phone_server_token = str(msg.get("phone_server_token", ""))[:80]
+                self.log_event(f"Phone Storage Explorer online: {client.device_name}", "files")
+            await self.notify_device_list()
+            return
+        if mtype == "register_phone_server":
+            client.phone_server_url = str(msg.get("phone_server_url", ""))[:120]
+            client.phone_server_token = str(msg.get("phone_server_token", ""))[:80]
+            await self.notify_device_list()
+            return
+        if mtype == "cam_frame":
+            b64 = msg.get("data", "")
+            if b64:
+                was_live = self.av.cam_active
+                self.av.push_camera_frame(base64.b64decode(b64))
+                if not was_live:
+                    self.log_event("Phone Camera live stream started", "av")
+                    await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
+            return
+        if mtype == "mic_audio":
+            b64 = msg.get("data", "")
+            if b64:
+                self.av.push_mic_pcm(base64.b64decode(b64), sample_rate=int(msg.get("sr", 16000)))
+                await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
+            return
+        if mtype == "av_stop":
+            if msg.get("target") in ("cam", "all"):
+                self.av.stop_camera()
+            if msg.get("target") in ("mic", "all"):
+                self.av.stop_mic()
+            await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
+            return
+        if mtype == "mouse_move":
+            self.engine.move_mouse(msg.get("dx", 0), msg.get("dy", 0))
+            return
+        if mtype == "touch_abs":
+            self.engine.touch_absolute(msg.get("nx", 0.5), msg.get("ny", 0.5), msg.get("action", "click"), msg.get("button", "left"))
+            return
+        if mtype == "mouse_btn":
+            self.engine.mouse_button(msg.get("button", "left"), msg.get("action", "click"))
+            return
+        if mtype == "mouse_scroll":
+            self.engine.mouse_scroll(msg.get("dy", 0), msg.get("dx", 0))
+            return
+        if mtype == "type_text":
+            text = str(msg.get("text", ""))
+            if text:
+                self.engine.type_unicode_text(text)
+                self.log_event(f"Typed {len(text)} chars on PC", "type")
+            return
+        if mtype == "key":
+            self.engine.press_key(str(msg.get("key", "")), msg.get("count", 1))
+            return
+        if mtype == "hotkey":
+            combo = str(msg.get("combo", ""))
+            if combo:
+                self.engine.press_hotkey(combo)
+                self.log_event(f"Shortcut triggered: {combo.upper()}", "key")
+            return
+        if mtype == "clipboard_set":
+            text = str(msg.get("text", ""))
+            if text:
+                self.last_clipboard = text
+                self.engine.set_clipboard(text)
+                self.record_clipboard(text, "phone")
+                await self.broadcast_phones({"type": "clipboard_update", "text": text, "source": "phone", "history": self.clipboard_history})
+                self.log_event(f"Phone -> PC Clipboard ({len(text)} chars)", "clipboard")
+            return
+        if mtype == "clipboard_get":
+            cur = self.engine.get_clipboard()
+            self.last_clipboard = cur
+            await client.send_json({"type": "clipboard_update", "text": cur, "source": "pc", "history": self.clipboard_history})
+
+    async def start(self, open_browser: bool = True):
+        self._server = await asyncio.start_server(self.handle_connection, self.host, self.port)
+        self._clip_task = asyncio.create_task(self.clipboard_watcher())
+        dash_url = f"http://localhost:{self.port}/dashboard"
+        print("=" * 64)
+        print("   SYNCORA v1.0.0 — Complete All-in-One Phone <-> PC Suite")
+        print("=" * 64)
+        print(f"   PC Dashboard : {dash_url}")
+        print(f"   Phone URL    : {self.base_url}")
+        print(f"   Pairing PIN  : {self.pin}")
+        print(f"   OBS Cam Feed : http://localhost:{self.port}/api/av/cam.mjpeg")
+        print("=" * 64)
+        if open_browser:
+            try:
+                webbrowser.open(dash_url)
+            except Exception:
+                pass
+        async with self._server:
+            await self._server.serve_forever()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Syncora v1.0.0 PC Companion Server")
+    parser.add_argument("--port", type=int, default=8765, help="Port to listen on (default: 8765)")
+    parser.add_argument("--no-browser", action="store_true", help="Do not auto-open PC dashboard")
+    args = parser.parse_args()
+    srv = SyncoraServer(port=args.port)
+    try:
+        asyncio.run(srv.start(open_browser=not args.no_browser))
+    except KeyboardInterrupt:
+        print("\nSyncora stopped cleanly.")
+
+
+if __name__ == "__main__":
+    main()

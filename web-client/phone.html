@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#070b14">
+<title>Syncora — Phone Companion</title>
+<link rel="icon" type="image/png" href="/assets/syncora_logo_512.png">
+<style>
+  :root { --bg:#070b14; --surface:#0f172a; --surface2:#162033; --border:#1e293b; --text:#f1f5f9; --muted:#94a3b8; --cyan:#06b6d4; --indigo:#6366f1; --green:#10b981; }
+  * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+  html, body { height:100%; width:100%; overflow:hidden; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  .app { display:flex; flex-direction:column; height:100dvh; }
+  .topbar { display:flex; align-items:center; justify-content:space-between; padding:9px 12px; background:var(--surface); border-bottom:1px solid var(--border); gap:8px; }
+  .brand { display:flex; align-items:center; gap:9px; }
+  .brand img { width:28px; height:28px; border-radius:7px; }
+  .brand .title { font-weight:800; font-size:15px; background:linear-gradient(90deg,#38bdf8,#818cf8); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
+  .brand .sub { font-size:10px; color:var(--muted); }
+  .top-right { display:flex; align-items:center; gap:6px; }
+  .cam-pill { background:rgba(99,102,241,0.18); border:1px solid rgba(99,102,241,0.45); color:#a5b4fc; padding:5px 9px; border-radius:999px; font-size:11px; font-weight:700; cursor:pointer; }
+  .cam-pill.live { background:rgba(239,68,68,0.2); border-color:#ef4444; color:#fca5a5; }
+  .conn-badge { display:flex; align-items:center; gap:5px; font-size:11px; font-weight:600; padding:5px 9px; border-radius:999px; background:rgba(16,185,129,0.14); color:#34d399; }
+  .conn-badge.offline { background:rgba(239,68,68,0.15); color:#f87171; }
+  .conn-dot { width:6px; height:6px; border-radius:50%; background:currentColor; }
+
+  .main { flex:1; overflow-y:auto; position:relative; }
+  .tab-pane { display:none; height:100%; padding:12px; flex-direction:column; gap:10px; }
+  .tab-pane.active { display:flex; }
+
+  .pad { flex:1; min-height:240px; background:radial-gradient(circle at center,rgba(6,182,212,0.08),rgba(15,23,42,0.95)); border:1px solid #23324c; border-radius:20px; touch-action:none; display:flex; align-items:center; justify-content:center; user-select:none; }
+  .pad-hint { text-align:center; color:rgba(148,163,184,0.45); font-size:13px; pointer-events:none; line-height:1.6; }
+  .mouse-btns { display:grid; grid-template-columns:1fr 0.8fr 1fr; gap:10px; }
+  .mbtn { background:var(--surface); border:1px solid var(--border); color:var(--text); padding:14px 10px; border-radius:14px; font-weight:700; font-size:13px; cursor:pointer; }
+  .mbtn:active, .mbtn.locked { background:linear-gradient(135deg,var(--cyan),var(--indigo)); border-color:transparent; }
+
+  .screen-controls { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .screen-wrap { flex:1; background:#000; border:1px solid #23324c; border-radius:16px; overflow:hidden; display:flex; align-items:center; justify-content:center; position:relative; touch-action:none; }
+  .screen-img { max-width:100%; max-height:100%; object-fit:contain; user-select:none; touch-action:none; }
+  .touch-ripple { position:absolute; width:26px; height:26px; border-radius:50%; border:2px solid #38bdf8; background:rgba(6,182,212,0.28); transform:translate(-50%,-50%); pointer-events:none; display:none; }
+
+  .mode-bar { display:flex; gap:8px; }
+  .mode-btn { flex:1; padding:9px; border-radius:12px; border:1px solid var(--border); background:var(--surface); color:var(--muted); font-size:12px; font-weight:700; cursor:pointer; }
+  .mode-btn.active { background:rgba(6,182,212,0.16); border-color:var(--cyan); color:#38bdf8; }
+  .kb-input { width:100%; min-height:100px; padding:14px; border-radius:16px; background:var(--surface); border:1px solid #2b3c57; color:var(--text); font-size:16px; line-height:1.5; resize:none; outline:none; }
+  .send-row { display:flex; gap:8px; }
+  .btn-primary { flex:1; background:linear-gradient(135deg,var(--cyan),var(--indigo)); color:#fff; border:none; border-radius:12px; padding:10px 12px; font-weight:700; font-size:12px; cursor:pointer; }
+  .btn-sec { background:var(--surface2); color:var(--text); border:1px solid var(--border); border-radius:12px; padding:10px 12px; font-weight:600; font-size:12px; cursor:pointer; }
+  .btn-sec.active { border-color:var(--cyan); color:#38bdf8; background:rgba(6,182,212,0.14); }
+  .key-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  .kbtn { background:var(--surface); border:1px solid var(--border); color:var(--text); padding:11px 6px; border-radius:11px; font-size:12px; font-weight:600; cursor:pointer; }
+
+  .cast-banner { background:linear-gradient(135deg,rgba(6,182,212,0.14),rgba(99,102,241,0.18)); border:1px solid rgba(56,189,248,0.35); border-radius:16px; padding:12px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .cast-banner div { font-size:12px; color:var(--muted); }
+  .cast-banner strong { display:block; color:var(--text); font-size:13px; margin-bottom:2px; }
+  .path-bar { display:flex; gap:6px; align-items:center; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:8px 10px; }
+  .path-text { flex:1; font-size:12px; color:#38bdf8; font-family:monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .file-actions { display:flex; gap:8px; }
+  .file-list { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:8px; }
+  .file-row { background:var(--surface); border:1px solid var(--border); border-radius:13px; padding:10px 12px; display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .file-info { display:flex; align-items:center; gap:10px; flex:1; min-width:0; cursor:pointer; }
+  .file-ico { font-size:20px; }
+  .file-name { font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .file-meta { font-size:11px; color:var(--muted); }
+  .f-btns { display:flex; gap:6px; }
+  .mini-btn { background:var(--surface2); border:1px solid var(--border); color:#e2e8f0; border-radius:8px; padding:6px 9px; font-size:11px; font-weight:600; cursor:pointer; }
+  .mini-btn.play { background:rgba(6,182,212,0.18); border-color:rgba(6,182,212,0.5); color:#38bdf8; }
+  .off-box { background:var(--surface); border:1px dashed #334155; border-radius:16px; padding:24px 16px; text-align:center; color:var(--muted); font-size:13px; line-height:1.6; }
+
+  .clip-card { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:14px; }
+  .clip-card h3 { font-size:12px; text-transform:uppercase; color:var(--muted); margin-bottom:8px; display:flex; justify-content:space-between; }
+  .clip-box { background:#090e1a; border:1px solid var(--border); border-radius:10px; padding:10px; min-height:54px; max-height:110px; overflow-y:auto; font-size:13px; white-space:pre-wrap; margin-bottom:10px; }
+  .hist-list { display:flex; flex-direction:column; gap:8px; overflow-y:auto; flex:1; }
+  .hist-item { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:10px 12px; font-size:13px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .hist-item .txt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+  .hist-item .tag { font-size:10px; color:#38bdf8; background:rgba(6,182,212,0.12); padding:2px 6px; border-radius:6px; }
+
+  /* Phase 4: Cam/Mic Drawer Modal */
+  .modal-overlay { position:fixed; inset:0; background:rgba(4,7,15,0.95); z-index:160; display:none; flex-direction:column; padding:18px; justify-content:center; gap:12px; }
+  .modal-overlay.show { display:flex; }
+  .av-box { width:100%; max-width:380px; margin:0 auto; background:var(--surface); border:1px solid var(--border); border-radius:20px; padding:18px; display:flex; flex-direction:column; gap:12px; }
+  .av-box video { width:100%; height:180px; border-radius:12px; background:#000; object-fit:cover; }
+
+  .nav { display:grid; grid-template-columns:repeat(5,1fr); background:var(--surface); border-top:1px solid var(--border); padding:6px 2px calc(6px + env(safe-area-inset-bottom)); }
+  .nav-btn { background:none; border:none; color:var(--muted); display:flex; flex-direction:column; align-items:center; gap:2px; padding:6px 2px; font-size:10px; font-weight:600; cursor:pointer; }
+  .nav-btn .ico { font-size:18px; }
+  .nav-btn.active { color:#38bdf8; }
+
+  .pin-overlay { position:fixed; inset:0; background:rgba(7,11,20,0.96); z-index:100; display:none; align-items:center; justify-content:center; padding:24px; }
+  .pin-overlay.show { display:flex; }
+  .pin-modal { width:100%; max-width:340px; background:var(--surface); border:1px solid var(--border); border-radius:22px; padding:26px 22px; text-align:center; }
+  .pin-modal img { width:56px; height:56px; border-radius:14px; margin-bottom:12px; }
+  .pin-input { width:100%; padding:14px; border-radius:12px; border:1px solid #334155; background:#090e1a; color:#38bdf8; font-size:24px; font-weight:800; text-align:center; letter-spacing:6px; margin:14px 0; outline:none; }
+  .toast { position:fixed; bottom:76px; left:50%; transform:translateX(-50%); background:#1e293b; color:#f8fafc; padding:9px 16px; border-radius:999px; font-size:12px; font-weight:600; opacity:0; pointer-events:none; transition:opacity 0.2s; border:1px solid rgba(56,189,248,0.4); z-index:190; }
+  .toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<div class="pin-overlay" id="pinOverlay">
+  <div class="pin-modal">
+    <img src="/assets/syncora_logo_512.png" alt="Syncora">
+    <h2>Connect to Syncora PC</h2>
+    <input class="pin-input" id="pinInput" type="tel" maxlength="6" placeholder="000000">
+    <button class="btn-primary" style="width:100%" onclick="submitPin()">Connect</button>
+    <div id="pinErr" style="color:#f87171;font-size:12px;margin-top:10px;"></div>
+  </div>
+</div>
+
+<!-- Phase 4: Cam & Mic Modal -->
+<div class="modal-overlay" id="avModal">
+  <div class="av-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong>📷 Phone Webcam & Mic</strong>
+      <button class="btn-sec" onclick="document.getElementById('avModal').classList.remove('show')">✕</button>
+    </div>
+    <video id="localCamPreview" autoplay muted playsinline></video>
+    <div class="send-row">
+      <button class="btn-primary" id="camStartBtn" onclick="togglePhoneCam('user')">Front Cam</button>
+      <button class="btn-sec" onclick="togglePhoneCam('environment')">Back Cam</button>
+      <button class="btn-sec" onclick="stopPhoneCam()">Stop</button>
+    </div>
+    <div class="send-row">
+      <button class="btn-primary" id="micToggleBtn" onclick="togglePhoneMic()">🎙️ Start Mic</button>
+    </div>
+    <div style="font-size:11px;color:var(--muted);line-height:1.5;">
+      Tip: Browser me Camera/Mic ke liye Android Chrome flag ya Syncora Native Android App (`CameraMicStreamer.kt`) best chalta hai.
+    </div>
+  </div>
+</div>
+
+<!-- PC -> Phone Cinema Player -->
+<div class="modal-overlay" id="playerOverlay">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+    <strong id="playerTitle" style="color:#38bdf8;font-size:14px;">Streaming...</strong>
+    <button class="btn-sec" onclick="closePhonePlayer()">✕ Close</button>
+  </div>
+  <video id="phoneVideo" controls autoplay playsinline style="width:100%;max-height:75dvh;border-radius:14px;background:#000;"></video>
+</div>
+
+<input type="file" id="uploadPicker" style="display:none" multiple onchange="handleUploadFiles(this.files)">
+<input type="file" id="castPicker" accept="video/*,audio/*" style="display:none" onchange="handleCastMovie(this.files)">
+
+<div class="app">
+  <div class="topbar">
+    <div class="brand">
+      <img src="/assets/syncora_logo_512.png" alt="Syncora">
+      <div><div class="title">Syncora</div><div class="sub" id="pcHost">Connecting...</div></div>
+    </div>
+    <div class="top-right">
+      <button class="cam-pill" id="avPillBtn" onclick="document.getElementById('avModal').classList.add('show')">📷 Cam/Mic</button>
+      <div class="conn-badge offline" id="connBadge" onclick="connectWS()"><span class="conn-dot"></span><span id="connLabel">Off</span></div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="tab-pane active" id="tab-trackpad">
+      <div class="pad" id="trackpad"><div class="pad-hint">1 Finger: Move & Tap (Left Click)<br>Double Tap: Double Click<br>2 Fingers: Scroll & Tap (Right Click)</div></div>
+      <div class="mouse-btns">
+        <button class="mbtn" onclick="send({type:'mouse_btn',button:'left',action:'click'})">Left Click</button>
+        <button class="mbtn" id="dragLockBtn" onclick="toggleDragLock()">Hold</button>
+        <button class="mbtn" onclick="send({type:'mouse_btn',button:'right',action:'click'})">Right Click</button>
+      </div>
+    </div>
+
+    <div class="tab-pane" id="tab-screen">
+      <div class="screen-controls">
+        <select id="monSelect" style="background:#162033;color:#f1f5f9;border:1px solid #1e293b;border-radius:10px;padding:8px;font-size:11px;"><option value="0">Monitor 1</option><option value="1">Monitor 2</option></select><button class="btn-primary" id="streamToggleBtn" onclick="toggleScreenStream()">▶ Start Screen</button>
+        <button class="btn-sec active" id="touchLeftBtn" onclick="setTouchBtn('left')">Left Tap</button>
+        <button class="btn-sec" id="touchRightBtn" onclick="setTouchBtn('right')">Right Tap</button>
+        <button class="btn-sec" onclick="toggleFullscreenScreen()">⛶</button>
+      </div>
+      <div class="screen-wrap" id="screenWrap">
+        <img class="screen-img" id="pcScreenImg" alt="PC Touch Screen" />
+        <div class="touch-ripple" id="touchRipple"></div>
+        <div id="screenPlaceholder" class="pad-hint" style="position:absolute">Tap "Start Touch Screen" to control PC directly by touch!</div>
+      </div>
+    </div>
+
+    <div class="tab-pane" id="tab-keyboard">
+      <div class="mode-bar">
+        <button class="mode-btn active" id="modeLive" onclick="setTypingMode('live')">⚡ Live Type / Voice</button>
+        <button class="mode-btn" id="modeBatch" onclick="setTypingMode('batch')">📝 Compose & Send</button>
+      </div>
+      <textarea class="kb-input" id="kbInput" placeholder="Type ya keyboard Mic se Hindi / English Voice Typing karein — seedha PC par type hoga!"></textarea>
+      <div class="send-row">
+        <button class="btn-primary" id="sendTextBtn" onclick="sendComposedText()">Send + Enter</button>
+        <button class="btn-sec" onclick="clearKb()">Clear</button>
+      </div>
+      <div class="key-grid">
+        <button class="kbtn" onclick="send({type:'key',key:'backspace'})">⌫ Back</button>
+        <button class="kbtn" onclick="send({type:'key',key:'enter'})">↵ Enter</button>
+        <button class="kbtn" onclick="send({type:'key',key:'space'})">Space</button>
+        <button class="kbtn" onclick="send({type:'key',key:'escape'})">Esc</button>
+        <button class="kbtn" onclick="send({type:'hotkey',combo:'ctrl+a'})">Ctrl+A</button>
+        <button class="kbtn" onclick="send({type:'hotkey',combo:'ctrl+c'})">Ctrl+C</button>
+        <button class="kbtn" onclick="send({type:'hotkey',combo:'ctrl+v'})">Ctrl+V</button>
+        <button class="kbtn" onclick="send({type:'hotkey',combo:'ctrl+z'})">Ctrl+Z</button>
+        <button class="kbtn" onclick="send({type:'key',key:'left'})">◀</button>
+        <button class="kbtn" onclick="send({type:'key',key:'up'})">▲</button>
+        <button class="kbtn" onclick="send({type:'key',key:'down'})">▼</button>
+        <button class="kbtn" onclick="send({type:'key',key:'right'})">▶</button>
+        <button class="kbtn" onclick="send({type:'key',key:'vol_down'})">🔉 Vol-</button>
+        <button class="kbtn" onclick="send({type:'key',key:'vol_mute'})">🔇 Mute</button>
+        <button class="kbtn" onclick="send({type:'key',key:'vol_up'})">🔊 Vol+</button>
+        <button class="kbtn" onclick="send({type:'key',key:'media_play'})">⏯ Play</button>
+      </div>
+    </div>
+
+    <div class="tab-pane" id="tab-files">
+      <div class="cast-banner">
+        <div><strong>🎬 Play Phone Movie on PC</strong>Phone video seedha PC par chalayein</div>
+        <button class="btn-primary" style="flex:0 0 auto" onclick="document.getElementById('castPicker').click()">Cast Movie</button>
+      </div>
+      <div class="path-bar">
+        <button class="mini-btn" id="upDirBtn" onclick="goParentDir()">⬅ Up</button>
+        <span class="path-text" id="curPathLabel">PC Files</span>
+        <button class="mini-btn" onclick="loadFiles(currentPath)">↻</button>
+      </div>
+      <div class="file-actions">
+        <button class="btn-primary" onclick="document.getElementById('uploadPicker').click()">⬆ Upload to PC</button>
+        <button class="btn-sec" onclick="createNewFolder()">+ New Folder</button>
+      </div>
+      <div class="file-list" id="fileList"><div class="off-box">Loading PC files...</div></div>
+    </div>
+
+    <div class="tab-pane" id="tab-clipboard">
+      <div class="clip-card">
+        <h3><span>PC Clipboard (Live)</span><span style="cursor:pointer;color:#38bdf8" onclick="send({type:'clipboard_get'})">↻ Sync</span></h3>
+        <div class="clip-box" id="pcClipText">PC par kuch copy karein...</div>
+        <button class="btn-primary" style="width:100%" onclick="copyPcClip()">📋 Copy to Phone</button>
+      </div>
+      <div class="clip-card">
+        <h3><span>Send Phone → PC Clipboard</span></h3>
+        <textarea class="kb-input" id="phoneClipInput" style="min-height:66px;margin-bottom:8px" placeholder="Paste & send to PC..."></textarea>
+        <div class="send-row">
+          <button class="btn-primary" onclick="sendPhoneClip()">🚀 Send to PC</button>
+          <button class="btn-sec" onclick="pasteAndSend()">Paste & Send</button>
+        </div>
+      </div>
+      <div class="hist-list" id="clipHist"></div>
+    </div>
+  </div>
+
+  <div class="nav">
+    <button class="nav-btn active" onclick="switchTab('trackpad', this)"><span class="ico">🖱️</span>Trackpad</button>
+    <button class="nav-btn" onclick="switchTab('screen', this)"><span class="ico">🖥️</span>Screen</button>
+    <button class="nav-btn" onclick="switchTab('keyboard', this)"><span class="ico">⌨️</span>Keyboard</button>
+    <button class="nav-btn" onclick="switchTab('files', this); loadFiles(currentPath);"><span class="ico">📁</span>Files</button>
+    <button class="nav-btn" onclick="switchTab('clipboard', this)"><span class="ico">📋</span>Clipboard</button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const params = new URLSearchParams(location.search);
+let authToken = params.get('token') || localStorage.getItem('syncora_token') || '';
+if (params.get('token')) localStorage.setItem('syncora_token', authToken);
+let ws = null, sensitivity = 1.8, typingMode = 'live', lastLiveVal = '', dragLocked = false;
+let latestPcClip = '', currentPath = '', parentPath = null, screenStreaming = false, touchButtonMode = 'left';
+
+function showToast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 1900); }
+function switchTab(id, btn) {
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-' + id).classList.add('active'); btn.classList.add('active');
+  if (id !== 'screen' && screenStreaming) toggleScreenStream();
+}
+function send(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
+
+async function submitPin() {
+  const res = await fetch('/api/verify?pin=' + encodeURIComponent(document.getElementById('pinInput').value.trim()));
+  const data = await res.json();
+  if (data.ok) { authToken = data.token; localStorage.setItem('syncora_token', authToken); document.getElementById('pinOverlay').classList.remove('show'); connectWS(); }
+  else document.getElementById('pinErr').textContent = 'Galat PIN!';
+}
+
+function connectWS() {
+  if (!authToken) { document.getElementById('pinOverlay').classList.add('show'); return; }
+  if (ws) { try { ws.close(); } catch(e){} }
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws?role=phone&token=${encodeURIComponent(authToken)}`);
+  ws.onopen = () => {
+    document.getElementById('connBadge').classList.remove('offline'); document.getElementById('connLabel').textContent = 'On';
+    const payload = { type: 'hello', device_name: navigator.userAgent.includes('Android') ? 'Android Phone' : 'Mobile Device' };
+    if (window.SyncoraNative && typeof window.SyncoraNative.getPhoneServerUrl === 'function') {
+      payload.phone_server_url = window.SyncoraNative.getPhoneServerUrl();
+      payload.phone_server_token = window.SyncoraNative.getPhoneServerToken();
+      payload.device_name = window.SyncoraNative.getDeviceName() || payload.device_name;
+    }
+    send(payload); showToast('Connected!');
+  };
+  ws.onclose = () => { document.getElementById('connBadge').classList.add('offline'); document.getElementById('connLabel').textContent = 'Off'; };
+  ws.onerror = () => { document.getElementById('pinOverlay').classList.add('show'); };
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === 'welcome') { document.getElementById('pcHost').textContent = 'PC: ' + msg.hostname; if (msg.clipboard) updateClipUI(msg.clipboard, msg.history); if (msg.monitors && msg.monitors.length) { document.getElementById('monSelect').innerHTML = msg.monitors.map(m => `<option value="${m.index}">${m.name}</option>`).join(''); } }
+    else if (msg.type === 'phone_control' && window.SyncoraNative && typeof window.SyncoraNative.performRemoteControl === 'function') { window.SyncoraNative.performRemoteControl(JSON.stringify(msg)); }
+    else if (msg.type === 'clipboard_update') { updateClipUI(msg.text, msg.history); if (msg.source === 'pc') showToast('PC Clipboard synced!'); }
+    else if (msg.type === 'file_settings_changed') { currentPath = ''; loadFiles(''); }
+  };
+}
+
+// ---------------- PHASE 4: PHONE CAMERA & MIC STREAMER ----------------
+let camStream = null, camTimer = null, micCtx = null, micStream = null, micOn = false;
+const camCanvas = document.createElement('canvas');
+
+async function togglePhoneCam(facing) {
+  stopPhoneCam();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showToast('Use Syncora Android App for LAN Camera!');
+    return;
+  }
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+    const v = document.getElementById('localCamPreview');
+    v.srcObject = camStream;
+    document.getElementById('avPillBtn').classList.add('live');
+    camTimer = setInterval(() => {
+      if (!v.videoWidth) return;
+      camCanvas.width = 640; camCanvas.height = Math.round(640 * (v.videoHeight / v.videoWidth));
+      camCanvas.getContext('2d').drawImage(v, 0, 0, camCanvas.width, camCanvas.height);
+      const dataUrl = camCanvas.toDataURL('image/jpeg', 0.65);
+      send({ type: 'cam_frame', data: dataUrl.split(',')[1] });
+    }, 80); // ~12.5 FPS low-latency
+    showToast('📷 Camera Streaming to PC!');
+  } catch (e) { showToast('Camera permission denied or HTTPS needed'); }
+}
+
+function stopPhoneCam() {
+  if (camTimer) { clearInterval(camTimer); camTimer = null; }
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  document.getElementById('localCamPreview').srcObject = null;
+  if (!micOn) document.getElementById('avPillBtn').classList.remove('live');
+  send({ type: 'av_stop', target: 'cam' });
+}
+
+async function togglePhoneMic() {
+  const btn = document.getElementById('micToggleBtn');
+  if (micOn) {
+    micOn = false;
+    if (micCtx) { try { micCtx.close(); } catch(e){} micCtx = null; }
+    if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+    btn.textContent = '🎙️ Start Mic';
+    if (!camStream) document.getElementById('avPillBtn').classList.remove('live');
+    send({ type: 'av_stop', target: 'mic' });
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { showToast('Use Syncora Android App for LAN Mic!'); return; }
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    micCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+    const src = micCtx.createMediaStreamSource(micStream);
+    const proc = micCtx.createScriptProcessor(2048, 1, 1);
+    proc.onaudioprocess = (ev) => {
+      if (!micOn) return;
+      const f32 = ev.inputBuffer.getChannelData(0);
+      const i16 = new Int16Array(f32.length);
+      for (let i = 0; i < f32.length; i++) i16[i] = Math.max(-32768, Math.min(32767, f32[i] * 32767));
+      const bytes = new Uint8Array(i16.buffer);
+      let bin = ''; for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      send({ type: 'mic_audio', sr: micCtx.sampleRate, data: btoa(bin) });
+    };
+    src.connect(proc); proc.connect(micCtx.destination);
+    micOn = true; btn.textContent = '⏹ Stop Mic';
+    document.getElementById('avPillBtn').classList.add('live');
+    showToast('🎙️ Mic Streaming to PC!');
+  } catch (e) { showToast('Mic permission denied or HTTPS needed'); }
+}
+
+// ---------------- TOUCH-SCREEN, TRACKPAD, KEYBOARD, FILES, CLIPBOARD ----------------
+const pcScreenImg = document.getElementById('pcScreenImg'), touchRipple = document.getElementById('touchRipple');
+function toggleScreenStream() {
+  screenStreaming = !screenStreaming;
+  if (screenStreaming) { const mon = document.getElementById('monSelect')?.value || '0'; pcScreenImg.src = `/api/screen/mjpeg?token=${encodeURIComponent(authToken)}&monitor=${mon}&fps=12&q=60&w=1280&t=${Date.now()}`; document.getElementById('screenPlaceholder').style.display = 'none'; document.getElementById('streamToggleBtn').textContent = '⏹ Stop'; }
+  else { pcScreenImg.removeAttribute('src'); document.getElementById('screenPlaceholder').style.display = 'block'; document.getElementById('streamToggleBtn').textContent = '▶ Start Touch Screen'; }
+}
+function setTouchBtn(b) { touchButtonMode = b; document.getElementById('touchLeftBtn').classList.toggle('active', b === 'left'); document.getElementById('touchRightBtn').classList.toggle('active', b === 'right'); }
+function toggleFullscreenScreen() { const w = document.getElementById('screenWrap'); if (!document.fullscreenElement) w.requestFullscreen?.(); else document.exitFullscreen?.(); }
+function normCoords(cx, cy) {
+  const r = pcScreenImg.getBoundingClientRect(); if (!r.width || !r.height) return null;
+  const wr = document.getElementById('screenWrap').getBoundingClientRect();
+  return { nx: Math.max(0, Math.min(1, (cx - r.left) / r.width)), ny: Math.max(0, Math.min(1, (cy - r.top) / r.height)), x: cx - wr.left, y: cy - wr.top };
+}
+let scDrag = false;
+pcScreenImg.addEventListener('touchstart', (e) => { if (!screenStreaming || e.touches.length !== 1) return; e.preventDefault(); const c = normCoords(e.touches[0].clientX, e.touches[0].clientY); if (!c) return; scDrag = true; touchRipple.style.left = c.x+'px'; touchRipple.style.top = c.y+'px'; touchRipple.style.display = 'block'; send({type:'touch_abs', nx:c.nx, ny:c.ny, action:'down', button:touchButtonMode}); }, {passive:false});
+pcScreenImg.addEventListener('touchmove', (e) => { if (!scDrag || e.touches.length !== 1) return; e.preventDefault(); const c = normCoords(e.touches[0].clientX, e.touches[0].clientY); if (!c) return; touchRipple.style.left = c.x+'px'; touchRipple.style.top = c.y+'px'; send({type:'touch_abs', nx:c.nx, ny:c.ny, action:'move', button:touchButtonMode}); }, {passive:false});
+pcScreenImg.addEventListener('touchend', (e) => { if (!scDrag) return; e.preventDefault(); scDrag = false; touchRipple.style.display = 'none'; const c = normCoords(e.changedTouches[0].clientX, e.changedTouches[0].clientY); if (c) send({type:'touch_abs', nx:c.nx, ny:c.ny, action:'up', button:touchButtonMode}); }, {passive:false});
+
+const pad = document.getElementById('trackpad');
+let lastX=0, lastY=0, moved=false, tStart=0, lastTap=0, maxF=0, lastSY=0;
+pad.addEventListener('touchstart', (e) => { e.preventDefault(); maxF=Math.max(maxF,e.touches.length); moved=false; tStart=Date.now(); if(e.touches.length===1){lastX=e.touches[0].clientX;lastY=e.touches[0].clientY;} else if(e.touches.length===2) lastSY=(e.touches[0].clientY+e.touches[1].clientY)/2; }, {passive:false});
+pad.addEventListener('touchmove', (e) => { e.preventDefault(); if(e.touches.length===1&&maxF===1){ const dx=(e.touches[0].clientX-lastX)*sensitivity, dy=(e.touches[0].clientY-lastY)*sensitivity; lastX=e.touches[0].clientX; lastY=e.touches[0].clientY; if(Math.abs(dx)>0.4||Math.abs(dy)>0.4){moved=true; send({type:'mouse_move',dx:Math.round(dx),dy:Math.round(dy)});} } else if(e.touches.length===2){ const cy=(e.touches[0].clientY+e.touches[1].clientY)/2, d=cy-lastSY; if(Math.abs(d)>4){moved=true; lastSY=cy; send({type:'mouse_scroll',dy:Math.round(d*4)});} } }, {passive:false});
+pad.addEventListener('touchend', (e) => { e.preventDefault(); if(e.touches.length===0){ if(!moved&&Date.now()-tStart<260){ if(maxF===2) send({type:'mouse_btn',button:'right',action:'click'}); else { const now=Date.now(); if(now-lastTap<280){send({type:'mouse_btn',button:'left',action:'double'});lastTap=0;} else {send({type:'mouse_btn',button:'left',action:'click'});lastTap=now;} } } maxF=0; } }, {passive:false});
+function toggleDragLock() { dragLocked=!dragLocked; const b=document.getElementById('dragLockBtn'); b.classList.toggle('locked',dragLocked); b.textContent=dragLocked?'Release':'Hold'; send({type:'mouse_btn',button:'left',action:dragLocked?'down':'up'}); }
+
+const kbInput = document.getElementById('kbInput');
+function setTypingMode(m) { typingMode=m; document.getElementById('modeLive').classList.toggle('active',m==='live'); document.getElementById('modeBatch').classList.toggle('active',m==='batch'); document.getElementById('sendTextBtn').textContent=m==='live'?'Send + Enter':'Send to PC'; lastLiveVal=kbInput.value; }
+kbInput.addEventListener('input', () => { if(typingMode!=='live') return; const cur=kbInput.value; let i=0; while(i<lastLiveVal.length&&i<cur.length&&lastLiveVal[i]===cur[i]) i++; const bs=lastLiveVal.length-i, add=cur.slice(i); if(bs>0) send({type:'key',key:'backspace',count:bs}); if(add.length>0) send({type:'type_text',text:add}); lastLiveVal=cur; });
+function sendComposedText() { if(typingMode==='live'){send({type:'key',key:'enter'});kbInput.value='';lastLiveVal='';return;} if(!kbInput.value) return; send({type:'type_text',text:kbInput.value}); showToast('Typed on PC!'); kbInput.value=''; lastLiveVal=''; }
+function clearKb() { kbInput.value=''; lastLiveVal=''; }
+
+function kindIcon(k) { return {drive:'💽',folder:'📁',video:'🎬',audio:'🎵',image:'🖼️',pdf:'📄'}[k]||'📄'; }
+async function loadFiles(path='') {
+  if(!authToken) return; const el=document.getElementById('fileList');
+  try {
+    const data = await (await fetch(`/api/files/list?path=${encodeURIComponent(path)}&token=${encodeURIComponent(authToken)}`)).json();
+    if(!data.enabled){ el.innerHTML='<div class="off-box">🔒 <strong>PC File Access is OFF</strong><br>Enable it on Syncora PC Dashboard.</div>'; document.getElementById('curPathLabel').textContent='PC Files (OFF)'; parentPath=null; return; }
+    currentPath=data.path||''; parentPath=data.parent; document.getElementById('curPathLabel').textContent=currentPath||'All PC Drives'; document.getElementById('upDirBtn').disabled=(parentPath===null);
+    if(!data.items||!data.items.length){ el.innerHTML='<div class="off-box">Empty folder.</div>'; return; }
+    el.innerHTML=data.items.map(it=>{ const ep=encodeURIComponent(it.path), en=it.name.replace(/</g,'&lt;').replace(/'/g,'&#39;'), isS=(it.kind==='video'||it.kind==='audio'); return `<div class="file-row"><div class="file-info" onclick="${it.is_dir?`loadFiles(decodeURIComponent('${ep}'))`:(isS?`playOnPhone('${en}',decodeURIComponent('${ep}'))`:`downloadFile(decodeURIComponent('${ep}'))`)}"><span class="file-ico">${kindIcon(it.kind)}</span><div style="min-width:0"><div class="file-name">${en}</div><div class="file-meta">${it.is_dir?'Folder':it.size_str}</div></div></div><div class="f-btns">${isS?`<button class="mini-btn play" onclick="playOnPhone('${en}',decodeURIComponent('${ep}'))">▶</button>`:''}${!it.is_dir?`<button class="mini-btn" onclick="downloadFile(decodeURIComponent('${ep}'))">⬇</button>`:''}</div></div>`; }).join('');
+  } catch(e){ el.innerHTML='<div class="off-box">Load failed.</div>'; }
+}
+function goParentDir() { if(parentPath!==null) loadFiles(parentPath); }
+function playOnPhone(n,p) { document.getElementById('playerTitle').textContent='🎬 '+n; const v=document.getElementById('phoneVideo'); v.src=`/api/files/stream?path=${encodeURIComponent(p)}&token=${encodeURIComponent(authToken)}`; document.getElementById('playerOverlay').classList.add('show'); v.play().catch(()=>{}); }
+function closePhonePlayer() { const v=document.getElementById('phoneVideo'); v.pause(); v.removeAttribute('src'); v.load(); document.getElementById('playerOverlay').classList.remove('show'); }
+function downloadFile(p) { window.open(`/api/files/download?path=${encodeURIComponent(p)}&token=${encodeURIComponent(authToken)}`, '_blank'); }
+async function handleUploadFiles(files) { for(const f of files){ showToast('Uploading '+f.name+'...'); const d=await(await fetch(`/api/files/upload?path=${encodeURIComponent(currentPath)}&filename=${encodeURIComponent(f.name)}&token=${encodeURIComponent(authToken)}`,{method:'POST',body:f})).json(); showToast(d.ok?'Uploaded: '+d.name:'Failed'); } document.getElementById('uploadPicker').value=''; loadFiles(currentPath); }
+async function handleCastMovie(files) { if(!files.length) return; showToast('Casting to PC...'); const d=await(await fetch(`/api/cast/phone-media?filename=${encodeURIComponent(files[0].name)}&token=${encodeURIComponent(authToken)}`,{method:'POST',body:files[0]})).json(); showToast(d.ok?'🎬 Playing on PC!':'Failed'); document.getElementById('castPicker').value=''; }
+async function createNewFolder() { const n=prompt('Folder name:'); if(!n) return; if((await(await fetch(`/api/files/mkdir?token=${encodeURIComponent(authToken)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:currentPath,name:n})})).json()).ok){ showToast('Created!'); loadFiles(currentPath); } }
+
+function updateClipUI(t,h) { latestPcClip=t||''; document.getElementById('pcClipText').textContent=latestPcClip||'(Empty)'; if(h&&h.length){ document.getElementById('clipHist').innerHTML=h.map((x,i)=>`<div class="hist-item" onclick="useHist(${i})"><span class="tag">${x.source.toUpperCase()}</span><span class="txt">${x.text.replace(/</g,'&lt;')}</span></div>`).join(''); window._clipHist=h; } }
+function useHist(i) { const it=(window._clipHist||[])[i]; if(!it) return; navigator.clipboard?.writeText(it.text); send({type:'clipboard_set',text:it.text}); showToast('Synced!'); }
+function copyPcClip() { if(latestPcClip) navigator.clipboard?.writeText(latestPcClip).then(()=>showToast('Copied!')); }
+function sendPhoneClip() { const t=document.getElementById('phoneClipInput').value; if(!t) return; send({type:'clipboard_set',text:t}); showToast('Sent!'); document.getElementById('phoneClipInput').value=''; }
+async function pasteAndSend() { try{ const t=await navigator.clipboard.readText(); if(t){send({type:'clipboard_set',text:t}); showToast('Synced!');} }catch(e){showToast('Box me paste karke Send dabayein');} }
+
+connectWS();
+</script>
+</body>
+</html>

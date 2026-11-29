@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+
+# Syncora runtime uploads / temp media
+Syncora_Received/
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Android (Phase 3+)
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/local.properties

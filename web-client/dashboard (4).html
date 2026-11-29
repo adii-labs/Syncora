@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Syncora v1.0.0 — PC Dashboard</title>
+<link rel="icon" type="image/png" href="/assets/syncora_logo_512.png">
+<style>
+  :root { --bg:#070b14; --card:#0f172a; --card-border:#1e293b; --text:#f1f5f9; --muted:#94a3b8; --cyan:#06b6d4; --indigo:#6366f1; --green:#10b981; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:radial-gradient(circle at 15% 10%,rgba(6,182,212,0.12),transparent 40%),radial-gradient(circle at 85% 90%,rgba(99,102,241,0.14),transparent 40%),var(--bg); color:var(--text); min-height:100vh; padding:26px 24px 40px; }
+  .container { max-width:1200px; margin:0 auto; }
+  header { display:flex; align-items:center; justify-content:space-between; margin-bottom:24px; flex-wrap:wrap; gap:16px; }
+  .brand { display:flex; align-items:center; gap:14px; }
+  .brand img { width:52px; height:52px; border-radius:14px; box-shadow:0 0 24px rgba(6,182,212,0.35); }
+  .brand h1 { font-size:26px; font-weight:800; background:linear-gradient(90deg,#38bdf8,#818cf8); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
+  .brand span { font-size:13px; color:var(--muted); display:block; margin-top:2px; }
+  .pill { display:inline-flex; align-items:center; gap:8px; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.35); color:#34d399; padding:8px 14px; border-radius:999px; font-size:13px; font-weight:600; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--green); box-shadow:0 0 8px var(--green); }
+  .grid { display:grid; grid-template-columns:340px 1fr; gap:22px; }
+  @media (max-width:860px) { .grid { grid-template-columns:1fr; } }
+  .card { background:rgba(15,23,42,0.88); border:1px solid var(--card-border); border-radius:20px; padding:20px; backdrop-filter:blur(12px); }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:0.8px; color:var(--muted); margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; }
+  .qr-box { background:#fff; border-radius:16px; padding:14px; width:220px; height:220px; margin:0 auto 14px; display:flex; align-items:center; justify-content:center; }
+  .qr-box img { width:100%; height:100%; }
+  .pin-row { display:flex; align-items:center; justify-content:space-between; background:#0b1120; border:1px solid var(--card-border); border-radius:12px; padding:12px 14px; margin-bottom:10px; }
+  .pin-label { font-size:11px; color:var(--muted); }
+  .pin-val { font-size:22px; font-weight:800; letter-spacing:4px; color:#38bdf8; font-family:monospace; }
+  .url-row { display:flex; gap:8px; align-items:center; background:#0b1120; border:1px solid var(--card-border); border-radius:12px; padding:9px 12px; font-size:12px; color:#cbd5e1; }
+  .url-row span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; font-family:monospace; }
+  button.btn { background:linear-gradient(135deg,var(--cyan),var(--indigo)); color:#fff; border:none; border-radius:9px; padding:7px 12px; font-size:12px; font-weight:600; cursor:pointer; }
+  button.btn-sec { background:#162033; color:#e2e8f0; border:1px solid var(--card-border); border-radius:9px; padding:6px 11px; font-size:12px; font-weight:600; cursor:pointer; }
+  .left-col, .right-col { display:flex; flex-direction:column; gap:20px; }
+
+  /* Phase 5: Phone Screen Mirror & Control */
+  .mirror-box { width:100%; aspect-ratio:9/16; max-height:420px; background:#050811; border:1px solid var(--card-border); border-radius:16px; overflow:hidden; display:flex; align-items:center; justify-content:center; position:relative; cursor:crosshair; }
+  .mirror-box img { width:100%; height:100%; object-fit:contain; user-select:none; -webkit-user-drag:none; }
+  .mirror-nav { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; }
+
+  .av-grid { display:grid; grid-template-columns:220px 1fr; gap:14px; align-items:center; }
+  @media (max-width:680px) { .av-grid { grid-template-columns:1fr; } }
+  .cam-preview { width:100%; height:140px; background:#060913; border:1px solid var(--card-border); border-radius:14px; overflow:hidden; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:12px; text-align:center; }
+  .cam-preview img { width:100%; height:100%; object-fit:cover; }
+  .vu-wrap { background:#0b1120; border:1px solid var(--card-border); border-radius:10px; padding:10px 12px; margin-bottom:10px; }
+  .vu-bar-bg { height:10px; background:#1e293b; border-radius:999px; overflow:hidden; margin-top:6px; }
+  .vu-bar-fill { height:100%; width:0%; background:linear-gradient(90deg,#10b981,#06b6d4,#6366f1); transition:width 0.1s; }
+  .badge-row { display:flex; gap:8px; flex-wrap:wrap; font-size:11px; }
+  .badge { background:#0b1120; border:1px solid var(--card-border); padding:5px 9px; border-radius:8px; color:var(--muted); }
+  .badge.ok { border-color:rgba(16,185,129,0.5); color:#34d399; }
+
+  .toggle-row { display:flex; align-items:center; justify-content:space-between; gap:16px; background:#0b1120; border:1px solid var(--card-border); border-radius:14px; padding:12px 14px; margin-bottom:10px; }
+  .toggle-row strong { font-size:13px; display:block; margin-bottom:2px; }
+  .toggle-row small { font-size:11px; color:var(--muted); }
+  .switch { position:relative; display:inline-block; width:48px; height:26px; flex-shrink:0; }
+  .switch input { opacity:0; width:0; height:0; }
+  .slider { position:absolute; cursor:pointer; inset:0; background:#334155; border-radius:999px; transition:0.25s; }
+  .slider:before { position:absolute; content:""; height:20px; width:20px; left:3px; bottom:3px; background:#fff; border-radius:50%; transition:0.25s; }
+  input:checked + .slider { background:linear-gradient(135deg,var(--cyan),var(--indigo)); }
+  input:checked + .slider:before { transform:translateX(22px); }
+  select.scope-select { background:#0b1120; border:1px solid var(--card-border); color:var(--text); border-radius:10px; padding:8px 12px; font-size:13px; width:100%; outline:none; }
+
+  .pf-bar { display:flex; gap:8px; align-items:center; margin-bottom:10px; }
+  .pf-path { flex:1; font-family:monospace; font-size:12px; color:#38bdf8; background:#0b1120; padding:7px 10px; border-radius:9px; border:1px solid var(--card-border); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pf-list { max-height:210px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; }
+  .pf-row { display:flex; align-items:center; justify-content:space-between; background:#0b1120; border:1px solid var(--card-border); border-radius:10px; padding:8px 12px; font-size:13px; }
+  .pf-left { display:flex; align-items:center; gap:8px; cursor:pointer; flex:1; min-width:0; }
+  .pf-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+
+  .device-list { display:flex; flex-direction:column; gap:8px; }
+  .device-item { display:flex; align-items:center; justify-content:space-between; background:#0b1120; border:1px solid var(--card-border); border-radius:12px; padding:10px 14px; }
+  .empty { color:var(--muted); font-size:13px; }
+  .phases { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:8px; }
+  .phase-chip { background:rgba(6,182,212,0.08); border:1px solid rgba(6,182,212,0.5); border-radius:12px; padding:10px; font-size:11px; }
+  .phase-chip strong { display:block; font-size:12px; margin-bottom:3px; color:#f8fafc; }
+  .phase-chip span { color:var(--muted); }
+
+  .cinema-overlay { position:fixed; inset:0; background:rgba(4,7,15,0.94); z-index:200; display:none; flex-direction:column; align-items:center; justify-content:center; padding:20px; }
+  .cinema-overlay.show { display:flex; }
+  .cinema-bar { width:100%; max-width:980px; display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
+  .cinema-video { width:100%; max-width:980px; max-height:80vh; border-radius:16px; background:#000; border:1px solid #1e293b; }
+</style>
+</head>
+<body>
+<div class="cinema-overlay" id="cinemaOverlay">
+  <div class="cinema-bar">
+    <strong id="cinemaTitle" style="color:#38bdf8">🎬 Playing...</strong>
+    <button class="btn" onclick="closeCinema()">✕ Close</button>
+  </div>
+  <video class="cinema-video" id="cinemaVideo" controls autoplay playsinline></video>
+</div>
+<input type="file" id="pcToPhonePicker" style="display:none" multiple onchange="uploadPcToPhone(this.files)">
+
+<div class="container">
+  <header>
+    <div class="brand">
+      <img src="/assets/syncora_logo_512.png" alt="Syncora Logo">
+      <div><h1>Syncora</h1><span id="pcName">v1.0.0 — Complete All-in-One Suite</span></div>
+    </div>
+    <div class="pill"><span class="dot"></span><span>v1.0.0 Active</span></div>
+  </header>
+
+  <div class="grid">
+    <div class="left-col">
+      <div class="card">
+        <h2>1-Second QR Pairing</h2>
+        <div class="qr-box"><img src="/api/qr.svg" alt="Syncora QR Code"></div>
+        <div class="pin-row">
+          <div><div class="pin-label">PAIRING PIN</div><div class="pin-val" id="pinVal">------</div></div>
+          <button class="btn" onclick="copyText(document.getElementById('pinVal').textContent)">Copy</button>
+        </div>
+        <div class="url-row">
+          <span id="baseUrl">http://...</span>
+          <button class="btn" onclick="copyText(document.getElementById('baseUrl').textContent)">Copy</button>
+        </div>
+      </div>
+
+      <!-- Phase 5: Phone Screen Mirror & Remote Control -->
+      <div class="card">
+        <h2><span>📱 Phone Mirror & Control</span><span id="mirrorState" style="font-size:11px;color:#94a3b8;text-transform:none">Standby</span></h2>
+        <div class="mirror-box" id="phoneMirrorBox">
+          <span class="empty" style="text-align:center;padding:16px;">Android App me Screen Mirror ON karein — yahan click karke seedha Phone chala sakenge!</span>
+        </div>
+        <div class="mirror-nav">
+          <button class="btn-sec" onclick="sendPhoneControl({action:'system',key:'back'})">◀ Back</button>
+          <button class="btn-sec" onclick="sendPhoneControl({action:'system',key:'home'})">● Home</button>
+          <button class="btn-sec" onclick="sendPhoneControl({action:'system',key:'recents'})">▢ Apps</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="right-col">
+      <div class="card">
+        <h2><span>📷 Phone Webcam & Mic</span><span id="avLiveBadge" style="font-size:11px;color:#94a3b8;text-transform:none">Standby</span></h2>
+        <div class="av-grid">
+          <div class="cam-preview" id="camPreviewBox">Camera Offline</div>
+          <div>
+            <div class="vu-wrap">
+              <div style="display:flex;justify-content:space-between;font-size:12px;"><span>🎙️ Mic Level</span><strong id="micLvlTxt">0%</strong></div>
+              <div class="vu-bar-bg"><div class="vu-bar-fill" id="micVuFill"></div></div>
+            </div>
+            <div class="badge-row">
+              <span class="badge" id="vcamBadge">Virtual Cam: Checking...</span>
+              <span class="badge" id="vmicBadge">Virtual Mic: Checking...</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span>📱 Phone Storage Explorer</span><span id="pfStatus" style="font-size:11px;color:#38bdf8;text-transform:none">Waiting for Android App</span></h2>
+        <div id="phoneFilesPanel" style="display:none">
+          <div class="pf-bar">
+            <button class="btn-sec" onclick="pfGoUp()">⬅ Up</button>
+            <span class="pf-path" id="pfPathLabel">/storage/emulated/0</span>
+            <button class="btn" onclick="document.getElementById('pcToPhonePicker').click()">⬆ Upload</button>
+            <button class="btn-sec" onclick="loadPhoneFiles(pfCurrentPath)">↻</button>
+          </div>
+          <div class="pf-list" id="pfList"></div>
+        </div>
+        <div id="phoneFilesHint" class="empty">Syncora Android App connect hote hi Phone ke saare folders yahan khul jayenge.</div>
+      </div>
+
+      <div class="card">
+        <h2>PC File Access & Movie Streaming</h2>
+        <div class="toggle-row">
+          <div><strong>Allow Phone to Browse & Stream PC Files</strong><small id="fileScopeLabel">OFF — Privacy protected</small></div>
+          <label class="switch"><input type="checkbox" id="pcFilesToggle" onchange="saveFileSettings()"><span class="slider"></span></label>
+        </div>
+        <select class="scope-select" id="scopeSelect" onchange="saveFileSettings()">
+          <option value="home">User Home Folder (Desktop, Downloads, Videos...)</option>
+          <option value="all_drives">All PC Drives (C:\, D:\, E:\ ...)</option>
+        </select>
+      </div>
+
+      <div class="card">
+        <h2>Connected Phones (<span id="phoneCount">0</span>)</h2>
+        <div class="device-list" id="deviceList"><div class="empty">Waiting for phone...</div></div>
+      </div>
+
+      <div class="card">
+        <h2>Syncora v1.0.0 — All 5 Modules Live</h2>
+        <div class="phases">
+          <div class="phase-chip"><strong>1. Input Suite</strong><span>QR, Trackpad, Voice KB, Clipboard</span></div>
+          <div class="phase-chip"><strong>2. Files & Movies</strong><span>Two-Way Explorer & Streaming</span></div>
+          <div class="phase-chip"><strong>3. Touch & Android</strong><span>Touch Screen & Phone Storage</span></div>
+          <div class="phase-chip"><strong>4. Webcam & Mic</strong><span>OBS Virtual Cam & VB-Cable</span></div>
+          <div class="phase-chip"><strong>5. Mirror & 2nd Mon</strong><span>Phone Control & Extended Display</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+function copyText(txt) { navigator.clipboard?.writeText(txt); }
+
+let dashWs = null, activePhoneUrl = '', activePhoneToken = '', pfCurrentPath = '', pfParentPath = null;
+let camImgMounted = false, mirrorMounted = false;
+
+function sendPhoneControl(cmd) {
+  if (dashWs && dashWs.readyState === WebSocket.OPEN) {
+    dashWs.send(JSON.stringify({ type: 'phone_control', ...cmd }));
+  }
+}
+
+function mountPhoneMirror(live) {
+  const box = document.getElementById('phoneMirrorBox');
+  const st = document.getElementById('mirrorState');
+  if (live && !mirrorMounted) {
+    st.textContent = 'LIVE (Click to Control)'; st.style.color = '#34d399';
+    box.innerHTML = `<img id="phoneMirrorImg" src="/api/phone-mirror/mjpeg?t=${Date.now()}" alt="Phone Mirror">`;
+    mirrorMounted = true;
+    const img = document.getElementById('phoneMirrorImg');
+    let downPos = null;
+    img.addEventListener('mousedown', (e) => {
+      const r = img.getBoundingClientRect();
+      downPos = { nx: (e.clientX - r.left) / r.width, ny: (e.clientY - r.top) / r.height };
+    });
+    img.addEventListener('mouseup', (e) => {
+      if (!downPos) return;
+      const r = img.getBoundingClientRect();
+      const up = { nx: (e.clientX - r.left) / r.width, ny: (e.clientY - r.top) / r.height };
+      const dist = Math.hypot(up.nx - downPos.nx, up.ny - downPos.ny);
+      if (dist < 0.03) sendPhoneControl({ action: 'tap', nx: up.nx, ny: up.ny });
+      else sendPhoneControl({ action: 'swipe', x1: downPos.nx, y1: downPos.ny, x2: up.nx, y2: up.ny });
+      downPos = null;
+    });
+  }
+}
+
+function updateAVUI(st) {
+  if (!st) return;
+  document.getElementById('micLvlTxt').textContent = (st.mic_level || 0) + '%';
+  document.getElementById('micVuFill').style.width = (st.mic_level || 0) + '%';
+  const vc = document.getElementById('vcamBadge');
+  vc.textContent = st.virtual_cam_ready ? 'Virtual Cam: Ready' : 'Virtual Cam: Run drivers/Setup_Virtual_Cam_Mic.bat';
+  vc.classList.toggle('ok', !!st.virtual_cam_ready);
+  const vm = document.getElementById('vmicBadge');
+  vm.textContent = st.virtual_mic_ready ? 'Virtual Mic: Ready' : 'Virtual Mic: Run drivers/Setup_Virtual_Cam_Mic.bat';
+  vm.classList.toggle('ok', !!st.virtual_mic_ready);
+  const badge = document.getElementById('avLiveBadge'), box = document.getElementById('camPreviewBox');
+  if (st.cam_live) {
+    badge.textContent = `LIVE • ${st.cam_fps || 0} FPS`; badge.style.color = '#34d399';
+    if (!camImgMounted) { box.innerHTML = `<img src="/api/av/cam.mjpeg?t=${Date.now()}" alt="Live Cam">`; camImgMounted = true; }
+  } else {
+    badge.textContent = st.mic_live ? 'MIC LIVE' : 'Standby'; badge.style.color = st.mic_live ? '#38bdf8' : '#94a3b8';
+    if (camImgMounted) { box.innerHTML = 'Camera Offline'; camImgMounted = false; }
+  }
+}
+
+function renderDevices(phones) {
+  const el = document.getElementById('deviceList');
+  document.getElementById('phoneCount').textContent = phones.length;
+  const nativePhone = phones.find(p => p.phone_server_url);
+  if (nativePhone) {
+    const changed = (activePhoneUrl !== nativePhone.phone_server_url);
+    activePhoneUrl = nativePhone.phone_server_url; activePhoneToken = nativePhone.phone_server_token || '';
+    document.getElementById('phoneFilesPanel').style.display = 'block';
+    document.getElementById('phoneFilesHint').style.display = 'none';
+    document.getElementById('pfStatus').textContent = 'Connected: ' + nativePhone.name;
+    if (changed) loadPhoneFiles('');
+  } else {
+    activePhoneUrl = '';
+    document.getElementById('phoneFilesPanel').style.display = 'none';
+    document.getElementById('phoneFilesHint').style.display = 'block';
+    document.getElementById('pfStatus').textContent = 'Waiting for Android App';
+  }
+  if (!phones.length) { el.innerHTML = '<div class="empty">Waiting for phone...</div>'; return; }
+  el.innerHTML = phones.map(p => `<div class="device-item"><div><strong>📱 ${p.name}</strong><div style="font-size:11px;color:var(--muted)">${p.ip} • ${p.connected_at}</div></div><span class="pill" style="padding:4px 10px;font-size:11px;">Connected</span></div>`).join('');
+}
+
+async function loadPhoneFiles(path = '') {
+  if (!activePhoneUrl) return;
+  try {
+    const data = await (await fetch(`${activePhoneUrl}/api/list?path=${encodeURIComponent(path)}&token=${encodeURIComponent(activePhoneToken)}`)).json();
+    pfCurrentPath = data.path || ''; pfParentPath = data.parent ?? null;
+    document.getElementById('pfPathLabel').textContent = pfCurrentPath || '/storage/emulated/0';
+    const listEl = document.getElementById('pfList');
+    if (!data.items || !data.items.length) { listEl.innerHTML = '<div class="empty">Empty folder</div>'; return; }
+    listEl.innerHTML = data.items.map(it => {
+      const ep = encodeURIComponent(it.path), en = it.name.replace(/</g,'&lt;').replace(/'/g,'&#39;'), isVid = /\.(mp4|mkv|webm|mov|mp3|wav)$/i.test(it.name);
+      return `<div class="pf-row"><div class="pf-left" onclick="${it.is_dir ? `loadPhoneFiles(decodeURIComponent('${ep}'))` : (isVid ? `playPhoneMovie('${en}', decodeURIComponent('${ep}'))` : `downloadPhoneFile(decodeURIComponent('${ep}'))`)}"><span>${it.is_dir ? '📁' : (isVid ? '🎬' : '📄')}</span><span class="pf-name">${en}</span></div><div style="display:flex;gap:6px;">${isVid ? `<button class="btn-sec" onclick="playPhoneMovie('${en}', decodeURIComponent('${ep}'))">▶</button>` : ''}${!it.is_dir ? `<button class="btn-sec" onclick="downloadPhoneFile(decodeURIComponent('${ep}'))">⬇</button>` : ''}</div></div>`;
+    }).join('');
+  } catch (e) { document.getElementById('pfList').innerHTML = '<div class="empty">Phone storage read failed.</div>'; }
+}
+function pfGoUp() { if (pfParentPath !== null) loadPhoneFiles(pfParentPath); }
+function playPhoneMovie(n, p) { openCinema(n, `${activePhoneUrl}/api/stream?path=${encodeURIComponent(p)}&token=${encodeURIComponent(activePhoneToken)}`); }
+function downloadPhoneFile(p) { window.open(`${activePhoneUrl}/api/download?path=${encodeURIComponent(p)}&token=${encodeURIComponent(activePhoneToken)}`, '_blank'); }
+async function uploadPcToPhone(files) {
+  if (!activePhoneUrl || !files.length) return;
+  for (const f of files) await fetch(`${activePhoneUrl}/api/upload?path=${encodeURIComponent(pfCurrentPath)}&filename=${encodeURIComponent(f.name)}&token=${encodeURIComponent(activePhoneToken)}`, {method:'POST', body:f});
+  document.getElementById('pcToPhonePicker').value = ''; loadPhoneFiles(pfCurrentPath);
+}
+
+function applyFileSettingsUI(fs) {
+  if (!fs) return;
+  document.getElementById('pcFilesToggle').checked = !!fs.pc_files_enabled;
+  document.getElementById('scopeSelect').value = fs.scope || 'home';
+  document.getElementById('fileScopeLabel').textContent = fs.pc_files_enabled ? `ON — ${fs.shared_root}` : 'OFF — Privacy protected';
+}
+async function saveFileSettings() {
+  const res = await fetch('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ pc_files_enabled:document.getElementById('pcFilesToggle').checked, scope:document.getElementById('scopeSelect').value }) });
+  applyFileSettingsUI(await res.json());
+}
+function openCinema(name, url) { document.getElementById('cinemaTitle').textContent = '🎬 ' + name; const v = document.getElementById('cinemaVideo'); v.src = url; document.getElementById('cinemaOverlay').classList.add('show'); v.play().catch(()=>{}); }
+function closeCinema() { const v = document.getElementById('cinemaVideo'); v.pause(); v.removeAttribute('src'); v.load(); document.getElementById('cinemaOverlay').classList.remove('show'); }
+
+async function init() {
+  const info = await (await fetch('/api/info')).json();
+  document.getElementById('pcName').textContent = `${info.hostname} • ${info.phase}`;
+  document.getElementById('pinVal').textContent = info.pin || '------';
+  document.getElementById('baseUrl').textContent = info.base_url;
+  renderDevices(info.phones || []);
+  applyFileSettingsUI(info.file_settings);
+  updateAVUI(info.av_status);
+  if (info.phone_mirror_live) mountPhoneMirror(true);
+
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  dashWs = new WebSocket(`${proto}://${location.host}/ws?role=dashboard`);
+  dashWs.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === 'init_dashboard') { renderDevices(msg.phones || []); applyFileSettingsUI(msg.file_settings); updateAVUI(msg.av_status); if (msg.phone_mirror_live) mountPhoneMirror(true); }
+    else if (msg.type === 'devices') renderDevices(msg.phones || []);
+    else if (msg.type === 'av_status') updateAVUI(msg.status);
+    else if (msg.type === 'phone_mirror_status') mountPhoneMirror(msg.live);
+    else if (msg.type === 'cast_media') openCinema(msg.name, msg.url);
+  };
+}
+init();
+</script>
+</body>
+</html>
