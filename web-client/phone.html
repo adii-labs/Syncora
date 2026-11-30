@@ -431,6 +431,17 @@ function connectWs() {
     else if (m.type === 'pc_audio_status' && !m.ok) {
       pcAudioOn = false; updateAudioBtn(); toast(m.reason || 'PC audio unavailable');
     }
+    else if (m.type === 'screen_frame' && screenStreaming) {
+      const img = document.getElementById('scrImg');
+      document.getElementById('scrHint').style.display = 'none';
+      img.style.display = 'block';
+      img.src = 'data:image/jpeg;base64,' + m.data;
+      screenPending = false;
+      requestNextScreenFrame();
+    }
+    else if (m.type === 'av_cmd' && m.cmd === 'cam_facing') {
+      window.SyncoraNative?.setCameraFacing?.(m.facing || 'front');
+    }
   };
 }
 connectWs();
@@ -561,7 +572,11 @@ document.querySelectorAll('[data-mod]').forEach(btn => {
   btn.addEventListener('touchend', (e) => {
     e.preventDefault();
     const dur = Date.now() - downAt;
-    // Quick tap toggles lock ON/OFF; long press (>350ms) releases when finger lifts!
+    if (m === 'win' && dur < 260 && !wasAlreadyHeld) {
+      // Quick Win tap releases immediately so Windows Start Menu opens!
+      releaseMod('win');
+      return;
+    }
     if (dur > 350) releaseMod(m);
     else if (wasAlreadyHeld) releaseMod(m);
   }, { passive:false });
@@ -1050,15 +1065,25 @@ function closeViewer() {
 }
 
 // ---------------- SCREEN TAB (PIXEL-PERFECT LETTERBOX-CORRECTED TOUCH!) ----------------
+let screenStreaming = false, screenPending = false, screenWatchdog = null;
+function requestNextScreenFrame() {
+  if (!screenStreaming || screenPending) return;
+  if (!ws || ws.readyState !== WebSocket.OPEN) { setTimeout(requestNextScreenFrame, 120); return; }
+  screenPending = true;
+  wsSend({ type:'screen_req', monitor: monitorIdx, q: 78, w: 1440 });
+}
 function startScreenStream() {
-  const img = document.getElementById('scrImg'), hint = document.getElementById('scrHint');
-  hint.style.display = 'none'; img.style.display = 'block';
-  img.src = `/api/screen/mjpeg?monitor=${monitorIdx}&fps=14&q=65&token=${encodeURIComponent(TOKEN)}&t=${Date.now()}`;
+  screenStreaming = true; screenPending = false;
+  requestNextScreenFrame();
+  clearInterval(screenWatchdog);
+  screenWatchdog = setInterval(() => { if (screenStreaming && !screenPending) requestNextScreenFrame(); }, 400);
   fetch(`/api/screen/monitors?token=${encodeURIComponent(TOKEN)}`).then(r=>r.json()).then(d => {
     monitorCount = (d.monitors || [1]).length;
   }).catch(()=>{});
 }
 function stopScreenStream() {
+  screenStreaming = false; screenPending = false;
+  clearInterval(screenWatchdog);
   const img = document.getElementById('scrImg');
   img.src = ''; img.style.display = 'none';
   if (pcAudioOn) togglePcAudio();
@@ -1142,18 +1167,20 @@ function screenNorm(touch) {
 }
 
 const scrStage = document.getElementById('scrStage');
-let scStart = null, scLongTimer = null, scLongFired = false, scTwoY = 0;
+let scStart = null, scLongTimer = null, scLongFired = false, scDragging = false;
 
 scrStage.addEventListener('touchstart', (e) => {
-  e.preventDefault(); // Prevents WebView from stealing focus/flickering keyboard
-  if (e.touches.length === 2) {
+  e.preventDefault();
+  if (e.touches.length === 2 && touchEnabled) {
     clearTimeout(scLongTimer);
-    scTwoY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+    const n = screenNorm(e.touches[0]);
+    wsSend({ type:'touch_abs', nx: n.nx, ny: n.ny, action:'down', button:'left' });
+    scDragging = true;
     scStart = { two: true };
     return;
   }
   const t = e.touches[0];
-  scStart = { x: t.clientX, y: t.clientY, moved: false };
+  scStart = { x: t.clientX, y: t.clientY, lastX: t.clientX, lastY: t.clientY, moved: false, positioned: false };
   scLongFired = false;
   if (touchEnabled) {
     const norm = screenNorm(t);
@@ -1167,23 +1194,29 @@ scrStage.addEventListener('touchstart', (e) => {
 
 scrStage.addEventListener('touchmove', (e) => {
   e.preventDefault();
-  if (!scStart) return;
-  if (e.touches.length === 2 && touchEnabled) {
-    const ny = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-    const dy = (ny - scTwoY) * scrollSpeed;
-    if (Math.abs(dy) >= 4) {
-      wsSend({ type:'mouse_scroll', dy: Math.round(-dy * 4) });
-      scTwoY = ny;
-    }
+  if (!scStart || !touchEnabled) return;
+  if (scStart.two && scDragging) {
+    const n = screenNorm(e.touches[0]);
+    wsSend({ type:'touch_abs', nx: n.nx, ny: n.ny, action:'move' });
     return;
   }
   const t = e.touches[0];
-  if (Math.hypot(t.clientX - scStart.x, t.clientY - scStart.y) > 10) {
+  const totalDist = Math.hypot(t.clientX - scStart.x, t.clientY - scStart.y);
+  if (totalDist > 8) {
     clearTimeout(scLongTimer);
     scStart.moved = true;
-    if (touchEnabled) {
+    // Place cursor under finger once so Windows scrolls the exact app/pane under finger!
+    if (!scStart.positioned) {
       const n = screenNorm(t);
       wsSend({ type:'touch_abs', nx: n.nx, ny: n.ny, action:'move' });
+      scStart.positioned = true;
+    }
+    const dy = (t.clientY - scStart.lastY) * scrollSpeed;
+    const dx = (t.clientX - scStart.lastX) * scrollSpeed;
+    if (Math.abs(dy) >= 3 || Math.abs(dx) >= 6) {
+      wsSend({ type:'mouse_scroll', dy: Math.round(dy * 5), dx: Math.round(-dx * 4) });
+      scStart.lastY = t.clientY;
+      scStart.lastX = t.clientX;
     }
   }
 }, { passive:false });
@@ -1191,6 +1224,12 @@ scrStage.addEventListener('touchmove', (e) => {
 scrStage.addEventListener('touchend', (e) => {
   e.preventDefault();
   clearTimeout(scLongTimer);
+  if (scDragging) {
+    scDragging = false;
+    wsSend({ type:'mouse_btn', button:'left', action:'up' });
+    scStart = null;
+    return;
+  }
   if (!scStart || scStart.two || scLongFired) { scStart = null; return; }
   if (touchEnabled && !scStart.moved) {
     const n = screenNorm(e.changedTouches[0]);

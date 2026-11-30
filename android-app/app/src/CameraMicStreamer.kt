@@ -2,7 +2,10 @@ package com.syncora.app
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
@@ -14,15 +17,15 @@ import android.media.ImageReader
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.HandlerThread
+import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Syncora v1.0.0 — Native Android Camera2 & Microphone Streamer
- * Streams real JPEG camera frames and 16kHz mono PCM16 audio directly to the
- * Syncora PC Server over local LAN HTTP (zero WebView HTTPS restriction).
+ * Syncora v1.0.0 — Native Android Camera2 (Upright Rotation + Front/Back Switch) & Mic Streamer
+ * Automatically rotates raw sensor frames using SENSOR_ORIENTATION so video is always 0-deg upright!
  */
 class CameraMicStreamer(
     private val pcBaseUrl: String,
@@ -37,6 +40,8 @@ class CameraMicStreamer(
     private var camReader: ImageReader? = null
     private var camThread: HandlerThread? = null
     @Volatile private var lastCamPushMs = 0L
+    @Volatile var currentFacing: String = "front"
+        private set
 
     @SuppressLint("MissingPermission")
     fun startMicStream() {
@@ -78,22 +83,42 @@ class CameraMicStreamer(
         micThread = null
     }
 
+    fun switchCamera(context: Context, facing: String) {
+        val target = if (facing.lowercase() == "back") "back" else "front"
+        currentFacing = target
+        if (camRunning.get()) {
+            stopCameraStream()
+            startCameraStream(context, target)
+        }
+    }
+
     @SuppressLint("MissingPermission")
-    fun startCameraStream(context: Context) {
+    fun startCameraStream(context: Context, facing: String = currentFacing) {
         if (camRunning.getAndSet(true)) return
+        currentFacing = if (facing.lowercase() == "back") "back" else "front"
         try {
             val mgr = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val wantLens = if (currentFacing == "back") CameraCharacteristics.LENS_FACING_BACK else CameraCharacteristics.LENS_FACING_FRONT
             var chosenId: String? = null
+            var sensorOrientation = 90
             for (id in mgr.cameraIdList) {
                 val chars = mgr.getCameraCharacteristics(id)
-                val facing = chars.get(CameraCharacteristics.LENS_FACING)
-                if (facing == CameraCharacteristics.LENS_FACING_FRONT) {
+                if (chars.get(CameraCharacteristics.LENS_FACING) == wantLens) {
                     chosenId = id
+                    sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
                     break
                 }
             }
-            if (chosenId == null) chosenId = mgr.cameraIdList.firstOrNull()
+            if (chosenId == null) {
+                chosenId = mgr.cameraIdList.firstOrNull()
+                if (chosenId != null) {
+                    sensorOrientation = mgr.getCameraCharacteristics(chosenId).get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+                }
+            }
             if (chosenId == null) { camRunning.set(false); return }
+
+            val rotDeg = sensorOrientation
+            val isFront = (currentFacing == "front")
 
             camThread = HandlerThread("SyncoraCamThread").apply { start() }
             val handler = Handler(camThread!!.looper)
@@ -103,12 +128,13 @@ class CameraMicStreamer(
                     val img = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
                     try {
                         val now = System.currentTimeMillis()
-                        if (camRunning.get() && now - lastCamPushMs >= 100L) {
+                        if (camRunning.get() && now - lastCamPushMs >= 95L) {
                             lastCamPushMs = now
                             val buf = img.planes[0].buffer
-                            val bytes = ByteArray(buf.remaining())
-                            buf.get(bytes)
-                            pushCameraJpeg(bytes)
+                            val rawBytes = ByteArray(buf.remaining())
+                            buf.get(rawBytes)
+                            val upright = rotateJpegUpright(rawBytes, rotDeg, isFront)
+                            pushCameraJpeg(upright)
                         }
                     } catch (_: Exception) {
                     } finally {
@@ -132,7 +158,7 @@ class CameraMicStreamer(
                                     val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                                         addTarget(surface)
                                         set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                                        set(CaptureRequest.JPEG_QUALITY, 68.toByte())
+                                        set(CaptureRequest.JPEG_QUALITY, 70.toByte())
                                     }
                                     session.setRepeatingRequest(req.build(), null, handler)
                                 } catch (_: Exception) {}
@@ -146,6 +172,25 @@ class CameraMicStreamer(
             }, handler)
         } catch (_: Exception) {
             stopCameraStream()
+        }
+    }
+
+    private fun rotateJpegUpright(jpegBytes: ByteArray, rotDeg: Int, mirrorX: Boolean): ByteArray {
+        if (rotDeg == 0 && !mirrorX) return jpegBytes
+        val bmp = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size) ?: return jpegBytes
+        return try {
+            val m = Matrix()
+            if (rotDeg != 0) m.postRotate(rotDeg.toFloat())
+            if (mirrorX) m.postScale(-1f, 1f)
+            val outBmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            val baos = ByteArrayOutputStream()
+            outBmp.compress(Bitmap.CompressFormat.JPEG, 72, baos)
+            if (outBmp !== bmp) outBmp.recycle()
+            bmp.recycle()
+            baos.toByteArray()
+        } catch (_: Exception) {
+            bmp.recycle()
+            jpegBytes
         }
     }
 
@@ -164,7 +209,7 @@ class CameraMicStreamer(
     }
 
     fun pushCameraJpeg(jpegBytes: ByteArray) {
-        postRaw("$pcBaseUrl/api/av/frame?token=$token", jpegBytes, jpegBytes.size)
+        postRaw("$pcBaseUrl/api/av/frame?token=$token&facing=$currentFacing", jpegBytes, jpegBytes.size)
     }
 
     private fun postRaw(endpoint: String, data: ByteArray, length: Int) {

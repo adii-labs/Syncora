@@ -730,6 +730,37 @@ class SyncoraServer:
                 await self._safe_close(writer)
                 return
 
+            if path == "/api/av/mic-monitor" and method == "POST":
+                body = await reader.readexactly(content_length) if content_length > 0 else b"{}"
+                data = json.loads(body.decode("utf-8") or "{}")
+                self.av.set_mic_monitor(bool(data.get("enabled", False)))
+                await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
+                await self._send_json(writer, {"ok": True, "mic_monitor": self.av.mic_monitor})
+                await self._safe_close(writer)
+                return
+
+            if path == "/api/av/mic-record" and method == "POST":
+                body = await reader.readexactly(content_length) if content_length > 0 else b"{}"
+                data = json.loads(body.decode("utf-8") or "{}")
+                if data.get("action") == "start":
+                    self.av.start_mic_record()
+                    await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
+                    await self._send_json(writer, {"ok": True, "recording": True})
+                else:
+                    wav = self.av.stop_mic_record()
+                    await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
+                    await self._send_json(writer, {"ok": True, "recording": False, "bytes": len(wav)})
+                await self._safe_close(writer)
+                return
+
+            if path == "/api/av/mic-recording.wav":
+                if not self.av.last_wav:
+                    await self._send_http(writer, "404 Not Found", "text/plain", b"No recording")
+                else:
+                    await self._send_http(writer, "200 OK", "audio/wav", self.av.last_wav, extra_headers=['Content-Disposition: inline; filename="syncora_mic_test.wav"'])
+                await self._safe_close(writer)
+                return
+
             if path == "/api/av/frame" and method == "POST":
                 if not self._is_authorized(query, peer_ip, allow_local=True):
                     await self._send_http(writer, "401 Unauthorized", "text/plain", b"Unauthorized")
@@ -737,7 +768,7 @@ class SyncoraServer:
                     return
                 body = await reader.readexactly(content_length) if content_length > 0 else b""
                 was_live = self.av.cam_active
-                self.av.push_camera_frame(body)
+                self.av.push_camera_frame(body, facing=(query.get("facing") or [""])[0])
                 if not was_live:
                     await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
                 await self._send_json(writer, {"ok": True, "frames": self.av.frame_count})
@@ -895,8 +926,16 @@ class SyncoraServer:
         if mtype == "ping":
             await client.send_json({"type": "pong", "t": msg.get("t", 0)})
             return
-        if mtype == "phone_control" and client.role == "dashboard":
+        if mtype in ("phone_control", "av_cmd") and client.role == "dashboard":
             await self.broadcast_phones(msg)
+            return
+        if mtype == "screen_req":
+            mon = max(0, int(msg.get("monitor", 1)) - 1)
+            q = int(msg.get("q", 78))
+            mw = int(msg.get("w", 1440))
+            jpeg = await asyncio.to_thread(capture_screen_jpeg, mw, q, mon)
+            if jpeg:
+                await client.send_json({"type": "screen_frame", "data": base64.b64encode(jpeg).decode("ascii")})
             return
         if mtype == "hello":
             client.device_name = str(msg.get("device_name", "Phone"))[:40]

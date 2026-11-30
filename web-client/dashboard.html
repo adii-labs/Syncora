@@ -156,12 +156,23 @@
       <div class="card">
         <h2><span>Webcam &amp; Mic</span><span id="avLiveBadge" style="font-size:11px;text-transform:none">Standby</span></h2>
         <div class="av-grid">
-          <div class="cam-preview" id="camPreviewBox">Camera Offline</div>
           <div>
-            <div style="display:flex;justify-content:space-between;font-size:12px;"><span>Phone Mic</span><strong id="micLvlTxt">0%</strong></div>
+            <div class="cam-preview" id="camPreviewBox">Camera Offline</div>
+            <div style="display:flex;gap:6px;margin-top:8px;">
+              <button class="btn-sec" id="btnCamFront" style="flex:1" onclick="switchPhoneCam('front')">Front Cam</button>
+              <button class="btn-sec" id="btnCamBack" style="flex:1" onclick="switchPhoneCam('back')">Back Cam</button>
+            </div>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;font-size:12px;"><span>Phone Mic (Silent Virtual Mic)</span><strong id="micLvlTxt">0%</strong></div>
             <div class="vu-bar-bg"><div class="vu-bar-fill" id="micVuFill"></div></div>
             <div class="mic-graph" id="micGraph"></div>
-            <div class="av-hint" id="avDriverHint">Turn on Camera / Mic Share in Phone Settings. For browser Webcam Test, install OBS Virtual Camera &amp; VB-Cable.</div>
+            <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+              <button class="btn-sec" id="btnTestMic" onclick="toggleMicMonitor()">Test Mic (Listen)</button>
+              <button class="btn-sec" id="btnRecMic" onclick="toggleMicRecord()">Record Mic</button>
+            </div>
+            <audio id="micRecPlayer" controls style="display:none;width:100%;height:32px;margin-top:8px;"></audio>
+            <div class="av-hint" id="avDriverHint">Install OBS Virtual Camera + VB-Cable (drivers/Setup_Virtual_Cam_Mic.bat) so Zoom/Chrome detect them.</div>
           </div>
         </div>
       </div>
@@ -194,6 +205,33 @@ function pushMicBar(lvl) {
 }
 
 function sendCtrl(cmd) { if (dashWs && dashWs.readyState === WebSocket.OPEN) dashWs.send(JSON.stringify({ type:'phone_control', ...cmd })); }
+let micMonOn = false, micRecOn = false;
+function switchPhoneCam(facing) {
+  if (dashWs && dashWs.readyState === WebSocket.OPEN) dashWs.send(JSON.stringify({ type:'av_cmd', cmd:'cam_facing', facing }));
+}
+async function toggleMicMonitor() {
+  micMonOn = !micMonOn;
+  await fetch('/api/av/mic-monitor', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ enabled: micMonOn }) });
+  const b = document.getElementById('btnTestMic');
+  b.textContent = micMonOn ? 'Stop Listening' : 'Test Mic (Listen)';
+  b.style.background = micMonOn ? 'rgba(56,189,248,0.25)' : '';
+}
+async function toggleMicRecord() {
+  micRecOn = !micRecOn;
+  const b = document.getElementById('btnRecMic');
+  if (micRecOn) {
+    await fetch('/api/av/mic-record', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ action:'start' }) });
+    b.textContent = 'Stop Recording'; b.style.background = 'rgba(248,113,113,0.28)';
+  } else {
+    const res = await (await fetch('/api/av/mic-record', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ action:'stop' }) })).json();
+    b.textContent = 'Record Mic'; b.style.background = '';
+    if (res.bytes > 0) {
+      const au = document.getElementById('micRecPlayer');
+      au.src = '/api/av/mic-recording.wav?t=' + Date.now();
+      au.style.display = 'block';
+    }
+  }
+}
 
 async function respondPair(approve) {
   document.getElementById('pairModal').classList.remove('show');
@@ -288,11 +326,21 @@ function mountMirror(live) {
     document.getElementById('phoneMirrorBox').innerHTML = `<img id="pmImg" src="/api/phone-mirror/mjpeg?t=${Date.now()}">`;
     mirrorMounted = true;
     const img = document.getElementById('pmImg');
+    function normMirror(e) {
+      const r = img.getBoundingClientRect();
+      const natW = img.naturalWidth || 9, natH = img.naturalHeight || 16;
+      const ia = natW / natH, ba = r.width / Math.max(1, r.height);
+      let rw = r.width, rh = r.height, ox = 0, oy = 0;
+      if (ba > ia) { rw = r.height * ia; ox = (r.width - rw) / 2; }
+      else { rh = r.width / ia; oy = (r.height - rh) / 2; }
+      return { nx: Math.max(0, Math.min(1, (e.clientX - (r.left + ox)) / Math.max(1, rw))), ny: Math.max(0, Math.min(1, (e.clientY - (r.top + oy)) / Math.max(1, rh))) };
+    }
     let dPos = null;
-    img.addEventListener('mousedown', (e) => { const r = img.getBoundingClientRect(); dPos = { nx:(e.clientX-r.left)/r.width, ny:(e.clientY-r.top)/r.height }; });
+    img.addEventListener('mousedown', (e) => { dPos = normMirror(e); });
     img.addEventListener('mouseup', (e) => {
-      if (!dPos) return; const r = img.getBoundingClientRect(), u = { nx:(e.clientX-r.left)/r.width, ny:(e.clientY-r.top)/r.height };
-      if (Math.hypot(u.nx-dPos.nx, u.ny-dPos.ny) < 0.03) sendCtrl({ action:'tap', x:u.nx, y:u.ny });
+      if (!dPos) return;
+      const u = normMirror(e);
+      if (Math.hypot(u.nx - dPos.nx, u.ny - dPos.ny) < 0.03) sendCtrl({ action:'tap', x:u.nx, y:u.ny });
       else sendCtrl({ action:'swipe', x1:dPos.nx, y1:dPos.ny, x2:u.nx, y2:u.ny });
       dPos = null;
     });

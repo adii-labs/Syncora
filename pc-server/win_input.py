@@ -106,6 +106,7 @@ if IS_WINDOWS:
 
 class SyncoraInputEngine:
     def __init__(self):
+        self.held_modifiers: set[str] = set()
         self.mock_clipboard = ""
         self.mock_log = []
 
@@ -201,7 +202,12 @@ class SyncoraInputEngine:
 
     def key_state(self, key_name: str, state: str = "down"):
         """Press and HOLD (down) or RELEASE (up) a real hardware key (e.g. Alt for Alt+Tab)."""
-        vk = VK_MAP.get(key_name.lower())
+        k = key_name.lower()
+        if state.lower() == "up":
+            self.held_modifiers.discard(k)
+        else:
+            self.held_modifiers.add(k)
+        vk = VK_MAP.get(k)
         if not vk or not IS_WINDOWS:
             return
         flags = KEYEVENTF_KEYUP if state.lower() == "up" else 0
@@ -227,6 +233,20 @@ class SyncoraInputEngine:
         self._send_inputs(events)
 
     def type_unicode_text(self, text: str):
+        if not text:
+            return
+        # If Ctrl/Alt/Win is held and user typed 1 ASCII char, send real VK press (e.g. Ctrl+C, Win+R)
+        if len(text) == 1 and any(m in self.held_modifiers for m in ("ctrl", "alt", "win")):
+            ch = text.lower()
+            if IS_WINDOWS and ("a" <= ch <= "z" or "0" <= ch <= "9"):
+                vk = ord(ch.upper())
+                d = INPUT(type=INPUT_KEYBOARD); d.union.ki = KEYBDINPUT(wVk=vk, wScan=0, dwFlags=0, time=0, dwExtraInfo=0)
+                u = INPUT(type=INPUT_KEYBOARD); u.union.ki = KEYBDINPUT(wVk=vk, wScan=0, dwFlags=KEYEVENTF_KEYUP, time=0, dwExtraInfo=0)
+                self._send_inputs([d, u])
+                return
+        # If Shift is held, apply uppercase to typed text (KEYEVENTF_UNICODE ignores hardware Shift)
+        if "shift" in self.held_modifiers:
+            text = text.upper()
         """
         Types short live keystrokes via KEYEVENTF_UNICODE, and automatically uses
         atomic Clipboard-Paste (save -> set -> Ctrl+V -> restore) for longer pastes

@@ -188,6 +188,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun setCameraFacing(facing: String) {
+            runOnUiThread {
+                avStreamer?.switchCamera(this@MainActivity, facing)
+                Toast.makeText(this@MainActivity, "Switched to ${facing.uppercase()} camera", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        @JavascriptInterface
         fun setMicShare(enabled: Boolean) {
             runOnUiThread {
                 if (enabled) {
@@ -596,6 +604,8 @@ class MainActivity : AppCompatActivity() {
         val bv = DecoratedBarcodeView(this).apply {
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             barcodeView.previewScalingStrategy = CenterCropStrategy()
+            scaleX = 1.85f
+            scaleY = 1.85f
             statusView?.visibility = View.GONE
             setOnClickListener { stopInlineQrScanner() }
         }
