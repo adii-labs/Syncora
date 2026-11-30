@@ -3,249 +3,466 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#070b14">
-<title>Syncora — Phone Companion</title>
+<meta name="theme-color" content="#080b12">
+<title>Syncora</title>
 <link rel="icon" type="image/png" href="/assets/syncora_logo_512.png">
 <style>
-  :root { --bg:#070b14; --surface:#0f172a; --surface2:#162033; --border:#1e293b; --text:#f1f5f9; --muted:#94a3b8; --cyan:#06b6d4; --indigo:#6366f1; --green:#10b981; }
-  * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
-  html, body { height:100%; width:100%; overflow:hidden; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
-  .app { display:flex; flex-direction:column; height:100dvh; }
-  .topbar { display:flex; align-items:center; justify-content:space-between; padding:9px 12px; background:var(--surface); border-bottom:1px solid var(--border); gap:8px; }
-  .brand { display:flex; align-items:center; gap:9px; }
-  .brand img { width:28px; height:28px; border-radius:7px; }
-  .brand .title { font-weight:800; font-size:15px; background:linear-gradient(90deg,#38bdf8,#818cf8); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
-  .brand .sub { font-size:10px; color:var(--muted); }
-  .top-right { display:flex; align-items:center; gap:6px; }
-  .cam-pill { background:rgba(99,102,241,0.18); border:1px solid rgba(99,102,241,0.45); color:#a5b4fc; padding:5px 9px; border-radius:999px; font-size:11px; font-weight:700; cursor:pointer; }
-  .cam-pill.live { background:rgba(239,68,68,0.2); border-color:#ef4444; color:#fca5a5; }
-  .conn-badge { display:flex; align-items:center; gap:5px; font-size:11px; font-weight:600; padding:5px 9px; border-radius:999px; background:rgba(16,185,129,0.14); color:#34d399; }
-  .conn-badge.offline { background:rgba(239,68,68,0.15); color:#f87171; }
-  .conn-dot { width:6px; height:6px; border-radius:50%; background:currentColor; }
+  :root {
+    --bg: #080b12;
+    --glass: rgba(255, 255, 255, 0.045);
+    --glass-strong: rgba(255, 255, 255, 0.08);
+    --line: rgba(255, 255, 255, 0.08);
+    --text: #f8fafc;
+    --muted: #8e9bb0;
+    --accent: #38bdf8;
+    --accent2: #6366f1;
+    --green: #34d399;
+    --red: #f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%; width: 100%; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+  }
+  .app { display: flex; flex-direction: column; height: 100dvh; }
 
-  .main { flex:1; overflow-y:auto; position:relative; }
-  .tab-pane { display:none; height:100%; padding:12px; flex-direction:column; gap:10px; }
-  .tab-pane.active { display:flex; }
+  /* Minimal iOS-style Top Bar */
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 16px; background: rgba(13, 18, 30, 0.85);
+    backdrop-filter: blur(20px); border-bottom: 1px solid var(--line);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand img { width: 28px; height: 28px; border-radius: 8px; }
+  .brand-name { font-weight: 700; font-size: 16px; letter-spacing: -0.3px; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11px; font-weight: 600; padding: 5px 11px; border-radius: 999px;
+    background: rgba(52, 211, 153, 0.12); color: var(--green);
+  }
+  .status-pill.off { background: rgba(248, 113, 113, 0.14); color: var(--red); }
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
-  .pad { flex:1; min-height:240px; background:radial-gradient(circle at center,rgba(6,182,212,0.08),rgba(15,23,42,0.95)); border:1px solid #23324c; border-radius:20px; touch-action:none; display:flex; align-items:center; justify-content:center; user-select:none; }
-  .pad-hint { text-align:center; color:rgba(148,163,184,0.45); font-size:13px; pointer-events:none; line-height:1.6; }
-  .mouse-btns { display:grid; grid-template-columns:1fr 0.8fr 1fr; gap:10px; }
-  .mbtn { background:var(--surface); border:1px solid var(--border); color:var(--text); padding:14px 10px; border-radius:14px; font-weight:700; font-size:13px; cursor:pointer; }
-  .mbtn:active, .mbtn.locked { background:linear-gradient(135deg,var(--cyan),var(--indigo)); border-color:transparent; }
+  /* Main Container */
+  .main { flex: 1; overflow: hidden; position: relative; }
+  .tab { display: none; height: 100%; flex-direction: column; padding: 12px 14px; gap: 10px; overflow-y: auto; }
+  .tab.active { display: flex; }
 
-  .screen-controls { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
-  .screen-wrap { flex:1; background:#000; border:1px solid #23324c; border-radius:16px; overflow:hidden; display:flex; align-items:center; justify-content:center; position:relative; touch-action:none; }
-  .screen-img { max-width:100%; max-height:100%; object-fit:contain; user-select:none; touch-action:none; }
-  .touch-ripple { position:absolute; width:26px; height:26px; border-radius:50%; border:2px solid #38bdf8; background:rgba(6,182,212,0.28); transform:translate(-50%,-50%); pointer-events:none; display:none; }
+  /* TAB 1: UNIFIED MOUSE + TERMUX KEYBOARD */
+  .trackpad {
+    flex: 0 0 42%; min-height: 190px;
+    background: radial-gradient(circle at 50% 35%, rgba(56, 189, 248, 0.08), rgba(255, 255, 255, 0.03));
+    border: 1px solid var(--line); border-radius: 22px;
+    touch-action: none; position: relative; user-select: none;
+    display: flex; align-items: flex-end; justify-content: space-between; padding: 10px;
+  }
+  .pad-watermark {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    pointer-events: none; color: rgba(255, 255, 255, 0.14); font-size: 12px; font-weight: 500;
+  }
+  .mouse-bar { display: grid; grid-template-columns: 1fr 0.7fr 1fr; gap: 8px; width: 100%; z-index: 2; }
+  .m-pill {
+    background: rgba(15, 23, 42, 0.72); backdrop-filter: blur(12px);
+    border: 1px solid var(--line); color: var(--text);
+    padding: 9px 6px; border-radius: 13px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .m-pill:active, .m-pill.locked { background: linear-gradient(135deg, var(--accent), var(--accent2)); border-color: transparent; }
 
-  .mode-bar { display:flex; gap:8px; }
-  .mode-btn { flex:1; padding:9px; border-radius:12px; border:1px solid var(--border); background:var(--surface); color:var(--muted); font-size:12px; font-weight:700; cursor:pointer; }
-  .mode-btn.active { background:rgba(6,182,212,0.16); border-color:var(--cyan); color:#38bdf8; }
-  .kb-input { width:100%; min-height:100px; padding:14px; border-radius:16px; background:var(--surface); border:1px solid #2b3c57; color:var(--text); font-size:16px; line-height:1.5; resize:none; outline:none; }
-  .send-row { display:flex; gap:8px; }
-  .btn-primary { flex:1; background:linear-gradient(135deg,var(--cyan),var(--indigo)); color:#fff; border:none; border-radius:12px; padding:10px 12px; font-weight:700; font-size:12px; cursor:pointer; }
-  .btn-sec { background:var(--surface2); color:var(--text); border:1px solid var(--border); border-radius:12px; padding:10px 12px; font-weight:600; font-size:12px; cursor:pointer; }
-  .btn-sec.active { border-color:var(--cyan); color:#38bdf8; background:rgba(6,182,212,0.14); }
-  .key-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
-  .kbtn { background:var(--surface); border:1px solid var(--border); color:var(--text); padding:11px 6px; border-radius:11px; font-size:12px; font-weight:600; cursor:pointer; }
+  /* Termux-style Extra Keys Strip */
+  .extra-keys {
+    display: flex; gap: 6px; overflow-x: auto; padding: 2px 0;
+    scrollbar-width: none; flex-shrink: 0;
+  }
+  .extra-keys::-webkit-scrollbar { display: none; }
+  .ek {
+    flex: 0 0 auto; min-width: 44px; padding: 9px 11px;
+    background: var(--glass); border: 1px solid var(--line); color: var(--text);
+    border-radius: 11px; font-size: 12px; font-weight: 600; cursor: pointer; text-align: center;
+  }
+  .ek:active, .ek.sticky { background: rgba(56, 189, 248, 0.24); border-color: var(--accent); color: var(--accent); }
 
-  .cast-banner { background:linear-gradient(135deg,rgba(6,182,212,0.14),rgba(99,102,241,0.18)); border:1px solid rgba(56,189,248,0.35); border-radius:16px; padding:12px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; }
-  .cast-banner div { font-size:12px; color:var(--muted); }
-  .cast-banner strong { display:block; color:var(--text); font-size:13px; margin-bottom:2px; }
-  .path-bar { display:flex; gap:6px; align-items:center; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:8px 10px; }
-  .path-text { flex:1; font-size:12px; color:#38bdf8; font-family:monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .file-actions { display:flex; gap:8px; }
-  .file-list { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:8px; }
-  .file-row { background:var(--surface); border:1px solid var(--border); border-radius:13px; padding:10px 12px; display:flex; align-items:center; justify-content:space-between; gap:10px; }
-  .file-info { display:flex; align-items:center; gap:10px; flex:1; min-width:0; cursor:pointer; }
-  .file-ico { font-size:20px; }
-  .file-name { font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .file-meta { font-size:11px; color:var(--muted); }
-  .f-btns { display:flex; gap:6px; }
-  .mini-btn { background:var(--surface2); border:1px solid var(--border); color:#e2e8f0; border-radius:8px; padding:6px 9px; font-size:11px; font-weight:600; cursor:pointer; }
-  .mini-btn.play { background:rgba(6,182,212,0.18); border-color:rgba(6,182,212,0.5); color:#38bdf8; }
-  .off-box { background:var(--surface); border:1px dashed #334155; border-radius:16px; padding:24px 16px; text-align:center; color:var(--muted); font-size:13px; line-height:1.6; }
+  .more-drawer {
+    display: none; grid-template-columns: repeat(5, 1fr); gap: 6px;
+    background: var(--glass); border: 1px solid var(--line); border-radius: 16px; padding: 10px;
+    max-height: 155px; overflow-y: auto; flex-shrink: 0;
+  }
+  .more-drawer.open { display: grid; }
 
-  .clip-card { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:14px; }
-  .clip-card h3 { font-size:12px; text-transform:uppercase; color:var(--muted); margin-bottom:8px; display:flex; justify-content:space-between; }
-  .clip-box { background:#090e1a; border:1px solid var(--border); border-radius:10px; padding:10px; min-height:54px; max-height:110px; overflow-y:auto; font-size:13px; white-space:pre-wrap; margin-bottom:10px; }
-  .hist-list { display:flex; flex-direction:column; gap:8px; overflow-y:auto; flex:1; }
-  .hist-item { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:10px 12px; font-size:13px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
-  .hist-item .txt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
-  .hist-item .tag { font-size:10px; color:#38bdf8; background:rgba(6,182,212,0.12); padding:2px 6px; border-radius:6px; }
+  /* Keyboard Trigger & Spacebar Slide Strip */
+  .kb-dock {
+    margin-top: auto; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+  }
+  .space-slider {
+    background: var(--glass); border: 1px solid var(--line); border-radius: 14px;
+    padding: 10px; text-align: center; font-size: 11px; color: var(--muted);
+    touch-action: none; user-select: none;
+  }
+  .kb-row { display: flex; gap: 8px; }
+  .kb-btn-main {
+    flex: 1; background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: #fff; border: none; border-radius: 16px; padding: 14px;
+    font-size: 14px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;
+  }
+  .kb-btn-sec {
+    background: var(--glass-strong); border: 1px solid var(--line); color: var(--text);
+    border-radius: 16px; padding: 14px 16px; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  /* Invisible physical-keyboard receiver (no visible box!) */
+  #hiddenKbInput {
+    position: fixed; left: -9999px; top: 0; opacity: 0; width: 1px; height: 1px;
+  }
 
-  /* Phase 4: Cam/Mic Drawer Modal */
-  .modal-overlay { position:fixed; inset:0; background:rgba(4,7,15,0.95); z-index:160; display:none; flex-direction:column; padding:18px; justify-content:center; gap:12px; }
-  .modal-overlay.show { display:flex; }
-  .av-box { width:100%; max-width:380px; margin:0 auto; background:var(--surface); border:1px solid var(--border); border-radius:20px; padding:18px; display:flex; flex-direction:column; gap:12px; }
-  .av-box video { width:100%; height:180px; border-radius:12px; background:#000; object-fit:cover; }
+  /* TAB 2: PC FILE EXPLORER (Google Drive / Gallery Feel) */
+  .file-top { display: flex; align-items: center; gap: 8px; }
+  .crumb {
+    flex: 1; background: var(--glass); border: 1px solid var(--line); border-radius: 12px;
+    padding: 9px 12px; font-size: 12px; color: var(--accent); font-family: monospace;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .icon-btn {
+    background: var(--glass); border: 1px solid var(--line); color: var(--text);
+    width: 36px; height: 36px; border-radius: 11px; display: flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
+  }
+  .file-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  .f-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--glass); border-radius: 14px; padding: 11px 12px;
+  }
+  .f-left { display: flex; align-items: center; gap: 11px; flex: 1; min-width: 0; cursor: pointer; }
+  .f-ico { width: 34px; height: 34px; border-radius: 10px; background: var(--glass-strong); display: flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--accent); }
+  .f-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .f-meta { font-size: 11px; color: var(--muted); }
+  .empty-card {
+    margin: auto; text-align: center; padding: 28px 20px; border-radius: 20px;
+    background: var(--glass); color: var(--muted); font-size: 13px; line-height: 1.6; max-width: 300px;
+  }
 
-  .nav { display:grid; grid-template-columns:repeat(5,1fr); background:var(--surface); border-top:1px solid var(--border); padding:6px 2px calc(6px + env(safe-area-inset-bottom)); }
-  .nav-btn { background:none; border:none; color:var(--muted); display:flex; flex-direction:column; align-items:center; gap:2px; padding:6px 2px; font-size:10px; font-weight:600; cursor:pointer; }
-  .nav-btn .ico { font-size:18px; }
-  .nav-btn.active { color:#38bdf8; }
+  /* Audio Mini Bar */
+  .audio-bar {
+    display: none; align-items: center; gap: 10px; background: var(--glass-strong);
+    border: 1px solid var(--line); border-radius: 14px; padding: 8px 12px;
+  }
+  .audio-bar.show { display: flex; }
+  .audio-bar audio { flex: 1; height: 32px; }
 
-  .pin-overlay { position:fixed; inset:0; background:rgba(7,11,20,0.96); z-index:100; display:none; align-items:center; justify-content:center; padding:24px; }
-  .pin-overlay.show { display:flex; }
-  .pin-modal { width:100%; max-width:340px; background:var(--surface); border:1px solid var(--border); border-radius:22px; padding:26px 22px; text-align:center; }
-  .pin-modal img { width:56px; height:56px; border-radius:14px; margin-bottom:12px; }
-  .pin-input { width:100%; padding:14px; border-radius:12px; border:1px solid #334155; background:#090e1a; color:#38bdf8; font-size:24px; font-weight:800; text-align:center; letter-spacing:6px; margin:14px 0; outline:none; }
-  .toast { position:fixed; bottom:76px; left:50%; transform:translateX(-50%); background:#1e293b; color:#f8fafc; padding:9px 16px; border-radius:999px; font-size:12px; font-weight:600; opacity:0; pointer-events:none; transition:opacity 0.2s; border:1px solid rgba(56,189,248,0.4); z-index:190; }
-  .toast.show { opacity:1; }
+  /* TAB 3: SMART SCREEN */
+  .screen-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .s-pill {
+    background: var(--glass); border: 1px solid var(--line); color: var(--text);
+    padding: 8px 12px; border-radius: 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .s-pill.on { background: rgba(56, 189, 248, 0.2); border-color: var(--accent); color: var(--accent); }
+  .screen-stage {
+    flex: 1; background: #000; border-radius: 18px; border: 1px solid var(--line);
+    overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center;
+    touch-action: none;
+  }
+  .screen-stage img { max-width: 100%; max-height: 100%; object-fit: contain; user-select: none; touch-action: none; }
+  .float-kb-btn {
+    position: absolute; bottom: 14px; right: 14px; display: none;
+    background: rgba(15, 23, 42, 0.85); backdrop-filter: blur(12px);
+    border: 1px solid var(--accent); color: var(--accent);
+    padding: 10px 14px; border-radius: 999px; font-size: 12px; font-weight: 700; z-index: 10;
+  }
+
+  /* TAB 4: iOS GROUPED SETTINGS */
+  .set-group { background: var(--glass); border-radius: 18px; overflow: hidden; }
+  .set-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 14px 16px; border-bottom: 1px solid var(--line);
+  }
+  .set-row:last-child { border-bottom: none; }
+  .set-row strong { font-size: 14px; font-weight: 600; display: block; }
+  .set-row small { font-size: 11px; color: var(--muted); }
+  .switch { position: relative; width: 46px; height: 26px; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; inset: 0; background: rgba(255,255,255,0.16); border-radius: 999px; transition: 0.25s; cursor: pointer; }
+  .slider:before { position: absolute; content: ""; width: 20px; height: 20px; left: 3px; bottom: 3px; background: #fff; border-radius: 50%; transition: 0.25s; }
+  input:checked + .slider { background: linear-gradient(135deg, var(--accent), var(--accent2)); }
+  input:checked + .slider:before { transform: translateX(20px); }
+  input[type=range] { width: 100%; accent-color: var(--accent); margin-top: 6px; }
+  .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 10px 14px 14px; }
+  .seg button {
+    background: var(--glass); border: 1px solid var(--line); color: var(--muted);
+    padding: 8px 4px; border-radius: 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .seg button.active { background: rgba(56, 189, 248, 0.2); border-color: var(--accent); color: var(--accent); }
+
+  /* Bottom Navigation (4 Soft SVG Tabs) */
+  .nav {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    background: rgba(13, 18, 30, 0.92); backdrop-filter: blur(20px);
+    border-top: 1px solid var(--line);
+    padding: 6px 8px calc(8px + env(safe-area-inset-bottom));
+  }
+  .nav-btn {
+    background: none; border: none; color: var(--muted);
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    padding: 5px 0; font-size: 10px; font-weight: 600; cursor: pointer;
+  }
+  .nav-btn svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .nav-btn.active { color: var(--accent); }
+
+  /* Fullscreen Gallery / Text Viewer / Action Sheet / Approval Overlay */
+  .overlay {
+    position: fixed; inset: 0; background: rgba(5, 8, 15, 0.96); z-index: 200;
+    display: none; flex-direction: column; padding: 16px;
+  }
+  .overlay.show { display: flex; }
+  .ov-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 10px; }
+  .ov-title { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gal-stage { flex: 1; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; }
+  .gal-stage img, .gal-stage video { max-width: 100%; max-height: 80dvh; border-radius: 14px; }
+  .gal-nav { display: flex; justify-content: space-between; margin-top: 12px; gap: 10px; }
+  .text-view { flex: 1; overflow: auto; background: #0d1322; border-radius: 14px; padding: 14px; font-family: monospace; font-size: 12px; white-space: pre-wrap; color: #e2e8f0; }
+
+  .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 210; display: none; align-items: flex-end; }
+  .sheet-bg.show { display: flex; }
+  .sheet {
+    width: 100%; background: #111827; border-top-left-radius: 22px; border-top-right-radius: 22px;
+    padding: 16px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .sheet button {
+    background: var(--glass-strong); border: none; color: var(--text);
+    padding: 14px; border-radius: 14px; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer;
+  }
+  .sheet button.danger { color: var(--red); }
+
+  .toast {
+    position: fixed; top: 58px; left: 50%; transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.94); color: var(--text); padding: 9px 16px;
+    border-radius: 999px; font-size: 12px; font-weight: 600; opacity: 0;
+    pointer-events: none; transition: opacity 0.2s; border: 1px solid var(--line); z-index: 300;
+  }
+  .toast.show { opacity: 1; }
 </style>
 </head>
 <body>
-<div class="pin-overlay" id="pinOverlay">
-  <div class="pin-modal">
-    <img src="/assets/syncora_logo_512.png" alt="Syncora">
-    <h2>Connect to Syncora PC</h2>
-    <input class="pin-input" id="pinInput" type="tel" maxlength="6" placeholder="000000">
-    <button class="btn-primary" style="width:100%" onclick="submitPin()">Connect</button>
-    <div id="pinErr" style="color:#f87171;font-size:12px;margin-top:10px;"></div>
+<textarea id="hiddenKbInput" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+<input type="file" id="uploadPicker" style="display:none" multiple onchange="handleUpload(this.files)">
+
+<!-- QR / Waiting for PC Approval Overlay -->
+<div class="overlay" id="approvalOverlay" style="justify-content:center;align-items:center;text-align:center;">
+  <img src="/assets/syncora_logo_512.png" style="width:64px;height:64px;border-radius:16px;margin-bottom:16px;">
+  <h2 id="appOvTitle" style="font-size:20px;margin-bottom:8px;">Waiting for PC Approval</h2>
+  <p id="appOvDesc" style="font-size:13px;color:var(--muted);max-width:280px;line-height:1.5;">PC Dashboard par <strong>Connect</strong> click karein...</p>
+</div>
+
+<!-- Gallery Swipe Viewer (Images & Videos) -->
+<div class="overlay" id="galleryOverlay">
+  <div class="ov-top">
+    <span class="ov-title" id="galTitle">Media</span>
+    <button class="s-pill" onclick="closeGallery()">Close</button>
+  </div>
+  <div class="gal-stage" id="galStage"></div>
+  <div class="gal-nav">
+    <button class="s-pill" style="flex:1" onclick="stepGallery(-1)">‹ Previous</button>
+    <button class="s-pill" style="flex:1" onclick="stepGallery(1)">Next ›</button>
   </div>
 </div>
 
-<!-- Phase 4: Cam & Mic Modal -->
-<div class="modal-overlay" id="avModal">
-  <div class="av-box">
-    <div style="display:flex;justify-content:space-between;align-items:center;">
-      <strong>📷 Phone Webcam & Mic</strong>
-      <button class="btn-sec" onclick="document.getElementById('avModal').classList.remove('show')">✕</button>
-    </div>
-    <video id="localCamPreview" autoplay muted playsinline></video>
-    <div class="send-row">
-      <button class="btn-primary" id="camStartBtn" onclick="togglePhoneCam('user')">Front Cam</button>
-      <button class="btn-sec" onclick="togglePhoneCam('environment')">Back Cam</button>
-      <button class="btn-sec" onclick="stopPhoneCam()">Stop</button>
-    </div>
-    <div class="send-row">
-      <button class="btn-primary" id="micToggleBtn" onclick="togglePhoneMic()">🎙️ Start Mic</button>
-    </div>
-    <div style="font-size:11px;color:var(--muted);line-height:1.5;">
-      Tip: Browser me Camera/Mic ke liye Android Chrome flag ya Syncora Native Android App (`CameraMicStreamer.kt`) best chalta hai.
-    </div>
+<!-- Live Text Viewer -->
+<div class="overlay" id="textOverlay">
+  <div class="ov-top">
+    <span class="ov-title" id="textTitle">File</span>
+    <button class="s-pill" onclick="document.getElementById('textOverlay').classList.remove('show')">Close</button>
   </div>
+  <pre class="text-view" id="textBody"></pre>
 </div>
 
-<!-- PC -> Phone Cinema Player -->
-<div class="modal-overlay" id="playerOverlay">
-  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-    <strong id="playerTitle" style="color:#38bdf8;font-size:14px;">Streaming...</strong>
-    <button class="btn-sec" onclick="closePhonePlayer()">✕ Close</button>
+<!-- File Action Sheet -->
+<div class="sheet-bg" id="fileSheet" onclick="if(event.target===this)this.classList.remove('show')">
+  <div class="sheet">
+    <div id="sheetFileName" style="font-size:13px;color:var(--muted);padding:4px 6px;"></div>
+    <button onclick="sheetAction('download')">Download to Phone</button>
+    <button onclick="sheetAction('rename')">Rename</button>
+    <button onclick="sheetAction('move')">Move to Folder</button>
+    <button class="danger" onclick="sheetAction('delete')">Delete</button>
   </div>
-  <video id="phoneVideo" controls autoplay playsinline style="width:100%;max-height:75dvh;border-radius:14px;background:#000;"></video>
 </div>
-
-<input type="file" id="uploadPicker" style="display:none" multiple onchange="handleUploadFiles(this.files)">
-<input type="file" id="castPicker" accept="video/*,audio/*" style="display:none" onchange="handleCastMovie(this.files)">
 
 <div class="app">
   <div class="topbar">
     <div class="brand">
       <img src="/assets/syncora_logo_512.png" alt="Syncora">
-      <div><div class="title">Syncora</div><div class="sub" id="pcHost">Connecting...</div></div>
+      <span class="brand-name" id="pcTitle">Syncora</span>
     </div>
-    <div class="top-right">
-      <button class="cam-pill" id="avPillBtn" onclick="document.getElementById('avModal').classList.add('show')">📷 Cam/Mic</button>
-      <div class="conn-badge offline" id="connBadge" onclick="connectWS()"><span class="conn-dot"></span><span id="connLabel">Off</span></div>
+    <div class="status-pill off" id="statusPill" onclick="connectWS()">
+      <span class="status-dot"></span><span id="statusText">Offline</span>
     </div>
   </div>
 
   <div class="main">
-    <div class="tab-pane active" id="tab-trackpad">
-      <div class="pad" id="trackpad"><div class="pad-hint">1 Finger: Move & Tap (Left Click)<br>Double Tap: Double Click<br>2 Fingers: Scroll & Tap (Right Click)</div></div>
-      <div class="mouse-btns">
-        <button class="mbtn" onclick="send({type:'mouse_btn',button:'left',action:'click'})">Left Click</button>
-        <button class="mbtn" id="dragLockBtn" onclick="toggleDragLock()">Hold</button>
-        <button class="mbtn" onclick="send({type:'mouse_btn',button:'right',action:'click'})">Right Click</button>
-      </div>
-    </div>
-
-    <div class="tab-pane" id="tab-screen">
-      <div class="screen-controls">
-        <select id="monSelect" style="background:#162033;color:#f1f5f9;border:1px solid #1e293b;border-radius:10px;padding:8px;font-size:11px;"><option value="0">Monitor 1</option><option value="1">Monitor 2</option></select><button class="btn-primary" id="streamToggleBtn" onclick="toggleScreenStream()">▶ Start Screen</button>
-        <button class="btn-sec active" id="touchLeftBtn" onclick="setTouchBtn('left')">Left Tap</button>
-        <button class="btn-sec" id="touchRightBtn" onclick="setTouchBtn('right')">Right Tap</button>
-        <button class="btn-sec" onclick="toggleFullscreenScreen()">⛶</button>
-      </div>
-      <div class="screen-wrap" id="screenWrap">
-        <img class="screen-img" id="pcScreenImg" alt="PC Touch Screen" />
-        <div class="touch-ripple" id="touchRipple"></div>
-        <div id="screenPlaceholder" class="pad-hint" style="position:absolute">Tap "Start Touch Screen" to control PC directly by touch!</div>
-      </div>
-    </div>
-
-    <div class="tab-pane" id="tab-keyboard">
-      <div class="mode-bar">
-        <button class="mode-btn active" id="modeLive" onclick="setTypingMode('live')">⚡ Live Type / Voice</button>
-        <button class="mode-btn" id="modeBatch" onclick="setTypingMode('batch')">📝 Compose & Send</button>
-      </div>
-      <textarea class="kb-input" id="kbInput" placeholder="Type ya keyboard Mic se Hindi / English Voice Typing karein — seedha PC par type hoga!"></textarea>
-      <div class="send-row">
-        <button class="btn-primary" id="sendTextBtn" onclick="sendComposedText()">Send + Enter</button>
-        <button class="btn-sec" onclick="clearKb()">Clear</button>
-      </div>
-      <div class="key-grid">
-        <button class="kbtn" onclick="send({type:'key',key:'backspace'})">⌫ Back</button>
-        <button class="kbtn" onclick="send({type:'key',key:'enter'})">↵ Enter</button>
-        <button class="kbtn" onclick="send({type:'key',key:'space'})">Space</button>
-        <button class="kbtn" onclick="send({type:'key',key:'escape'})">Esc</button>
-        <button class="kbtn" onclick="send({type:'hotkey',combo:'ctrl+a'})">Ctrl+A</button>
-        <button class="kbtn" onclick="send({type:'hotkey',combo:'ctrl+c'})">Ctrl+C</button>
-        <button class="kbtn" onclick="send({type:'hotkey',combo:'ctrl+v'})">Ctrl+V</button>
-        <button class="kbtn" onclick="send({type:'hotkey',combo:'ctrl+z'})">Ctrl+Z</button>
-        <button class="kbtn" onclick="send({type:'key',key:'left'})">◀</button>
-        <button class="kbtn" onclick="send({type:'key',key:'up'})">▲</button>
-        <button class="kbtn" onclick="send({type:'key',key:'down'})">▼</button>
-        <button class="kbtn" onclick="send({type:'key',key:'right'})">▶</button>
-        <button class="kbtn" onclick="send({type:'key',key:'vol_down'})">🔉 Vol-</button>
-        <button class="kbtn" onclick="send({type:'key',key:'vol_mute'})">🔇 Mute</button>
-        <button class="kbtn" onclick="send({type:'key',key:'vol_up'})">🔊 Vol+</button>
-        <button class="kbtn" onclick="send({type:'key',key:'media_play'})">⏯ Play</button>
-      </div>
-    </div>
-
-    <div class="tab-pane" id="tab-files">
-      <div class="cast-banner">
-        <div><strong>🎬 Play Phone Movie on PC</strong>Phone video seedha PC par chalayein</div>
-        <button class="btn-primary" style="flex:0 0 auto" onclick="document.getElementById('castPicker').click()">Cast Movie</button>
-      </div>
-      <div class="path-bar">
-        <button class="mini-btn" id="upDirBtn" onclick="goParentDir()">⬅ Up</button>
-        <span class="path-text" id="curPathLabel">PC Files</span>
-        <button class="mini-btn" onclick="loadFiles(currentPath)">↻</button>
-      </div>
-      <div class="file-actions">
-        <button class="btn-primary" onclick="document.getElementById('uploadPicker').click()">⬆ Upload to PC</button>
-        <button class="btn-sec" onclick="createNewFolder()">+ New Folder</button>
-      </div>
-      <div class="file-list" id="fileList"><div class="off-box">Loading PC files...</div></div>
-    </div>
-
-    <div class="tab-pane" id="tab-clipboard">
-      <div class="clip-card">
-        <h3><span>PC Clipboard (Live)</span><span style="cursor:pointer;color:#38bdf8" onclick="send({type:'clipboard_get'})">↻ Sync</span></h3>
-        <div class="clip-box" id="pcClipText">PC par kuch copy karein...</div>
-        <button class="btn-primary" style="width:100%" onclick="copyPcClip()">📋 Copy to Phone</button>
-      </div>
-      <div class="clip-card">
-        <h3><span>Send Phone → PC Clipboard</span></h3>
-        <textarea class="kb-input" id="phoneClipInput" style="min-height:66px;margin-bottom:8px" placeholder="Paste & send to PC..."></textarea>
-        <div class="send-row">
-          <button class="btn-primary" onclick="sendPhoneClip()">🚀 Send to PC</button>
-          <button class="btn-sec" onclick="pasteAndSend()">Paste & Send</button>
+    <!-- TAB 1: UNIFIED MOUSE & KEYBOARD -->
+    <div class="tab active" id="tab-control">
+      <div class="trackpad" id="trackpad">
+        <div class="pad-watermark">Touchpad</div>
+        <div class="mouse-bar">
+          <button class="m-pill" onclick="send({type:'mouse_btn',button:'left',action:'click'})">Left</button>
+          <button class="m-pill" id="holdBtn" onclick="toggleHold()">Hold</button>
+          <button class="m-pill" onclick="send({type:'mouse_btn',button:'right',action:'click'})">Right</button>
         </div>
       </div>
-      <div class="hist-list" id="clipHist"></div>
+
+      <!-- Termux-Style Extra Keys -->
+      <div class="extra-keys">
+        <button class="ek" onclick="sendKey('escape')">Esc</button>
+        <button class="ek" onclick="sendKey('tab')">Tab</button>
+        <button class="ek" id="mod-ctrl" onclick="toggleMod('ctrl')">Ctrl</button>
+        <button class="ek" id="mod-shift" onclick="toggleMod('shift')">Shift</button>
+        <button class="ek" id="mod-alt" onclick="toggleMod('alt')">Alt</button>
+        <button class="ek" id="mod-win" onclick="toggleMod('win')">Win</button>
+        <button class="ek" onclick="sendKey('left')">◀</button>
+        <button class="ek" onclick="sendKey('up')">▲</button>
+        <button class="ek" onclick="sendKey('down')">▼</button>
+        <button class="ek" onclick="sendKey('right')">▶</button>
+        <button class="ek" onclick="sendKey('vol_down')">Vol-</button>
+        <button class="ek" onclick="sendKey('vol_up')">Vol+</button>
+        <button class="ek" onclick="document.getElementById('moreDrawer').classList.toggle('open')">More ▾</button>
+      </div>
+
+      <!-- Expandable 104-Key Drawer -->
+      <div class="more-drawer" id="moreDrawer">
+        <button class="ek" onclick="sendKey('prtsc')">PrtSc</button>
+        <button class="ek" onclick="sendKey('delete')">Del</button>
+        <button class="ek" onclick="sendKey('home')">Home</button>
+        <button class="ek" onclick="sendKey('end')">End</button>
+        <button class="ek" onclick="sendKey('pgup')">PgUp</button>
+        <button class="ek" onclick="sendKey('pgdn')">PgDn</button>
+        <button class="ek" onclick="sendKey('vol_mute')">Mute</button>
+        <button class="ek" onclick="sendKey('media_play')">Play</button>
+        <button class="ek" onclick="send({type:'hotkey',combo:'ctrl+c'})">Copy</button>
+        <button class="ek" onclick="send({type:'hotkey',combo:'ctrl+v'})">Paste</button>
+        <button class="ek" onclick="send({type:'hotkey',combo:'ctrl+z'})">Undo</button>
+        <button class="ek" onclick="send({type:'hotkey',combo:'ctrl+a'})">All</button>
+        <button class="ek" onclick="send({type:'hotkey',combo:'alt+tab'})">Switch</button>
+        <button class="ek" onclick="send({type:'hotkey',combo:'win+d'})">Desk</button>
+        <button class="ek" onclick="sendKey('f2')">F2</button>
+        <button class="ek" onclick="sendKey('f5')">F5</button>
+        <button class="ek" onclick="sendKey('f11')">F11</button>
+        <button class="ek" onclick="sendKey('f12')">F12</button>
+        <button class="ek" onclick="sendKey('f1')">F1</button>
+        <button class="ek" onclick="sendKey('f4')">F4</button>
+      </div>
+
+      <div class="kb-dock">
+        <div class="space-slider" id="spaceSlider">◀ Slide Spacebar to Move PC Cursor ▶</div>
+        <div class="kb-row">
+          <button class="kb-btn-main" onclick="focusHiddenKeyboard()">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"/></svg>
+            Keyboard
+          </button>
+          <button class="kb-btn-sec" onclick="pastePhoneClipboardToPC()">Paste</button>
+          <button class="kb-btn-sec" onclick="sendKey('enter')">↵</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: PC FILES EXPLORER -->
+    <div class="tab" id="tab-files">
+      <div class="file-top">
+        <button class="icon-btn" onclick="goUpDir()" title="Up">‹</button>
+        <div class="crumb" id="crumbText">PC Drives</div>
+        <button class="icon-btn" onclick="createFolder()" title="New Folder">+</button>
+        <button class="icon-btn" onclick="document.getElementById('uploadPicker').click()" title="Upload">↑</button>
+        <button class="icon-btn" onclick="loadFiles(curPath)" title="Refresh">↻</button>
+      </div>
+      <div class="audio-bar" id="audioBar">
+        <span id="audioName" style="font-size:11px;max-width:95px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+        <audio id="audioEl" controls></audio>
+        <button class="icon-btn" style="width:28px;height:28px;" onclick="closeAudio()">✕</button>
+      </div>
+      <div class="file-list" id="fileList"><div class="empty-card">Loading PC Drives...</div></div>
+    </div>
+
+    <!-- TAB 3: SMART SCREEN -->
+    <div class="tab" id="tab-screen">
+      <div class="screen-bar">
+        <select class="s-pill" id="monSelect" onchange="restartScreenIfActive()">
+          <option value="0">Monitor 1</option>
+          <option value="1">Monitor 2</option>
+        </select>
+        <button class="s-pill on" id="touchAllowBtn" onclick="toggleTouchAllow()">Touch: ON</button>
+        <button class="s-pill" id="audioMuteBtn" onclick="toggleAudioMute()">Audio: ON</button>
+        <button class="s-pill" onclick="toggleFullscreen()">⛶ Full</button>
+      </div>
+      <div class="screen-stage" id="screenStage">
+        <img id="pcScreenImg" alt="PC Display" />
+        <button class="float-kb-btn" id="floatKbBtn" onclick="focusHiddenKeyboard()">⌨ Type</button>
+      </div>
+    </div>
+
+    <!-- TAB 4: iOS SETTINGS -->
+    <div class="tab" id="tab-settings">
+      <div class="set-group">
+        <div class="set-row" style="flex-direction:column;align-items:stretch;">
+          <div style="display:flex;justify-content:space-between;"><strong>Mouse Sensitivity</strong><small id="sensTxt">1.8x</small></div>
+          <input type="range" min="0.8" max="4.0" step="0.1" id="sensRange" oninput="setSens(this.value)">
+        </div>
+        <div class="set-row" style="flex-direction:column;align-items:stretch;">
+          <div style="display:flex;justify-content:space-between;"><strong>Scroll Speed</strong><small id="scrollTxt">1.0x</small></div>
+          <input type="range" min="0.4" max="3.5" step="0.1" id="scrollRange" oninput="setScrollSpeed(this.value)">
+        </div>
+      </div>
+
+      <div class="set-group">
+        <div class="set-row">
+          <div><strong>Camera Share</strong><small>Use Phone camera as PC webcam</small></div>
+          <label class="switch"><input type="checkbox" id="camShareToggle" onchange="onCamShareToggle(this.checked)"><span class="slider"></span></label>
+        </div>
+        <div class="set-row">
+          <div><strong>Microphone Share</strong><small>Use Phone mic on PC</small></div>
+          <label class="switch"><input type="checkbox" id="micShareToggle" onchange="onMicShareToggle(this.checked)"><span class="slider"></span></label>
+        </div>
+        <div class="set-row">
+          <div><strong>Phone Screen Share</strong><small>Allow PC to view & control Phone</small></div>
+          <label class="switch"><input type="checkbox" id="screenShareToggle" onchange="onScreenShareToggle(this.checked)"><span class="slider"></span></label>
+        </div>
+      </div>
+
+      <div class="set-group">
+        <div class="set-row" style="border-bottom:none;padding-bottom:4px;">
+          <div><strong>2nd Monitor Position</strong><small>Where your Phone sits relative to PC</small></div>
+        </div>
+        <div class="seg" id="posSeg">
+          <button onclick="setMonPos('left',this)">Left</button>
+          <button class="active" onclick="setMonPos('right',this)">Right</button>
+          <button onclick="setMonPos('top',this)">Top</button>
+          <button onclick="setMonPos('bottom',this)">Bottom</button>
+        </div>
+      </div>
+
+      <div class="set-group">
+        <div class="set-row" onclick="copyPcClipboard()" style="cursor:pointer;">
+          <div><strong>Copy PC Clipboard</strong><small id="clipPreview">Tap to copy latest PC clipboard</small></div>
+          <span style="color:var(--accent);font-size:13px;font-weight:600;">Copy</span>
+        </div>
+        <div class="set-row" onclick="disconnectPC()" style="cursor:pointer;">
+          <strong style="color:var(--red);">Disconnect</strong>
+        </div>
+      </div>
     </div>
   </div>
 
+  <!-- 4 Soft SVG Bottom Tabs -->
   <div class="nav">
-    <button class="nav-btn active" onclick="switchTab('trackpad', this)"><span class="ico">🖱️</span>Trackpad</button>
-    <button class="nav-btn" onclick="switchTab('screen', this)"><span class="ico">🖥️</span>Screen</button>
-    <button class="nav-btn" onclick="switchTab('keyboard', this)"><span class="ico">⌨️</span>Keyboard</button>
-    <button class="nav-btn" onclick="switchTab('files', this); loadFiles(currentPath);"><span class="ico">📁</span>Files</button>
-    <button class="nav-btn" onclick="switchTab('clipboard', this)"><span class="ico">📋</span>Clipboard</button>
+    <button class="nav-btn active" onclick="openTab('control', this)">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="3"/><path d="M7 20h10M12 16v4"/></svg>
+      <span>Control</span>
+    </button>
+    <button class="nav-btn" onclick="openTab('files', this)">
+      <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      <span>PC Files</span>
+    </button>
+    <button class="nav-btn" onclick="openTab('screen', this)">
+      <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+      <span>Screen</span>
+    </button>
+    <button class="nav-btn" onclick="openTab('settings', this)">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span>Settings</span>
+    </button>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -254,174 +471,389 @@
 const params = new URLSearchParams(location.search);
 let authToken = params.get('token') || localStorage.getItem('syncora_token') || '';
 if (params.get('token')) localStorage.setItem('syncora_token', authToken);
-let ws = null, sensitivity = 1.8, typingMode = 'live', lastLiveVal = '', dragLocked = false;
-let latestPcClip = '', currentPath = '', parentPath = null, screenStreaming = false, touchButtonMode = 'left';
 
-function showToast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 1900); }
-function switchTab(id, btn) {
-  document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-  document.getElementById('tab-' + id).classList.add('active'); btn.classList.add('active');
-  if (id !== 'screen' && screenStreaming) toggleScreenStream();
-}
+let ws = null, activeTab = 'control';
+let sens = parseFloat(localStorage.getItem('syncora_sens') || '1.8');
+let scrollSpd = parseFloat(localStorage.getItem('syncora_scroll') || '1.0');
+let stickyMods = { ctrl: false, shift: false, alt: false, win: false };
+let holdDown = false, touchAllow = true, audioMuted = false;
+let curPath = '', parentPath = null, curItems = [], galleryItems = [], galIdx = 0, sheetItem = null;
+let latestPcClip = '';
+
+document.getElementById('sensRange').value = sens; document.getElementById('sensTxt').textContent = sens.toFixed(1) + 'x';
+document.getElementById('scrollRange').value = scrollSpd; document.getElementById('scrollTxt').textContent = scrollSpd.toFixed(1) + 'x';
+
+function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 1800); }
 function send(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
 
-async function submitPin() {
-  const res = await fetch('/api/verify?pin=' + encodeURIComponent(document.getElementById('pinInput').value.trim()));
-  const data = await res.json();
-  if (data.ok) { authToken = data.token; localStorage.setItem('syncora_token', authToken); document.getElementById('pinOverlay').classList.remove('show'); connectWS(); }
-  else document.getElementById('pinErr').textContent = 'Galat PIN!';
+function openTab(id, btn) {
+  activeTab = id;
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-' + id).classList.add('active');
+  btn.classList.add('active');
+  if (id === 'files') loadFiles(curPath);
+  if (id === 'screen') startScreenStream(); else stopScreenStream();
+}
+
+// ---------------- QR APPROVAL FLOW ----------------
+async function requestQrApproval() {
+  document.getElementById('approvalOverlay').classList.add('show');
+  try {
+    const dev = (window.SyncoraNative && window.SyncoraNative.getDeviceName) ? window.SyncoraNative.getDeviceName() : 'Phone';
+    const r = await fetch('/api/pair/request', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ method: 'qr', device_name: dev }) });
+    const d = await r.json();
+    const reqId = d.req_id;
+    const poll = setInterval(async () => {
+      const s = await (await fetch('/api/pair/status?req_id=' + encodeURIComponent(reqId))).json();
+      if (s.status === 'approved') {
+        clearInterval(poll);
+        authToken = s.token; localStorage.setItem('syncora_token', authToken);
+        document.getElementById('approvalOverlay').classList.remove('show');
+        connectWS();
+      } else if (s.status === 'rejected') {
+        clearInterval(poll);
+        document.getElementById('appOvTitle').textContent = 'Connection Failed';
+        document.getElementById('appOvDesc').textContent = 'PC ne connection cancel kar diya.';
+      }
+    }, 800);
+  } catch (e) {
+    document.getElementById('appOvTitle').textContent = 'Connection Failed';
+    document.getElementById('appOvDesc').textContent = 'PC reachable nahi hai.';
+  }
 }
 
 function connectWS() {
-  if (!authToken) { document.getElementById('pinOverlay').classList.add('show'); return; }
+  if (!authToken) {
+    if (params.get('qr') === '1') { requestQrApproval(); return; }
+    requestQrApproval();
+    return;
+  }
   if (ws) { try { ws.close(); } catch(e){} }
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}/ws?role=phone&token=${encodeURIComponent(authToken)}`);
   ws.onopen = () => {
-    document.getElementById('connBadge').classList.remove('offline'); document.getElementById('connLabel').textContent = 'On';
-    const payload = { type: 'hello', device_name: navigator.userAgent.includes('Android') ? 'Android Phone' : 'Mobile Device' };
+    document.getElementById('statusPill').classList.remove('off');
+    document.getElementById('statusText').textContent = 'Connected';
+    const payload = { type: 'hello', device_name: navigator.userAgent.includes('Android') ? 'Android Phone' : 'Phone' };
     if (window.SyncoraNative && typeof window.SyncoraNative.getPhoneServerUrl === 'function') {
       payload.phone_server_url = window.SyncoraNative.getPhoneServerUrl();
       payload.phone_server_token = window.SyncoraNative.getPhoneServerToken();
       payload.device_name = window.SyncoraNative.getDeviceName() || payload.device_name;
     }
-    send(payload); showToast('Connected!');
+    send(payload);
   };
-  ws.onclose = () => { document.getElementById('connBadge').classList.add('offline'); document.getElementById('connLabel').textContent = 'Off'; };
-  ws.onerror = () => { document.getElementById('pinOverlay').classList.add('show'); };
+  ws.onclose = () => { document.getElementById('statusPill').classList.add('off'); document.getElementById('statusText').textContent = 'Offline'; };
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    if (msg.type === 'welcome') { document.getElementById('pcHost').textContent = 'PC: ' + msg.hostname; if (msg.clipboard) updateClipUI(msg.clipboard, msg.history); if (msg.monitors && msg.monitors.length) { document.getElementById('monSelect').innerHTML = msg.monitors.map(m => `<option value="${m.index}">${m.name}</option>`).join(''); } }
-    else if (msg.type === 'phone_control' && window.SyncoraNative && typeof window.SyncoraNative.performRemoteControl === 'function') { window.SyncoraNative.performRemoteControl(JSON.stringify(msg)); }
-    else if (msg.type === 'clipboard_update') { updateClipUI(msg.text, msg.history); if (msg.source === 'pc') showToast('PC Clipboard synced!'); }
-    else if (msg.type === 'file_settings_changed') { currentPath = ''; loadFiles(''); }
+    if (msg.type === 'welcome') {
+      document.getElementById('pcTitle').textContent = msg.hostname || 'Syncora';
+      if (msg.clipboard) { latestPcClip = msg.clipboard; document.getElementById('clipPreview').textContent = msg.clipboard.slice(0, 48); }
+      if (msg.monitors && msg.monitors.length) {
+        document.getElementById('monSelect').innerHTML = msg.monitors.map(m => `<option value="${m.index}">${m.name}</option>`).join('');
+      }
+    } else if (msg.type === 'clipboard_update') {
+      latestPcClip = msg.text || '';
+      document.getElementById('clipPreview').textContent = latestPcClip.slice(0, 48) || 'Empty';
+      if (msg.source === 'pc') toast('PC Clipboard synced');
+    } else if (msg.type === 'file_settings_changed' && activeTab === 'files') {
+      curPath = ''; loadFiles('');
+    } else if (msg.type === 'phone_control' && window.SyncoraNative && typeof window.SyncoraNative.performRemoteControl === 'function') {
+      window.SyncoraNative.performRemoteControl(JSON.stringify(msg));
+    }
   };
 }
 
-// ---------------- PHASE 4: PHONE CAMERA & MIC STREAMER ----------------
-let camStream = null, camTimer = null, micCtx = null, micStream = null, micOn = false;
-const camCanvas = document.createElement('canvas');
-
-async function togglePhoneCam(facing) {
-  stopPhoneCam();
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    showToast('Use Syncora Android App for LAN Camera!');
-    return;
-  }
-  try {
-    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
-    const v = document.getElementById('localCamPreview');
-    v.srcObject = camStream;
-    document.getElementById('avPillBtn').classList.add('live');
-    camTimer = setInterval(() => {
-      if (!v.videoWidth) return;
-      camCanvas.width = 640; camCanvas.height = Math.round(640 * (v.videoHeight / v.videoWidth));
-      camCanvas.getContext('2d').drawImage(v, 0, 0, camCanvas.width, camCanvas.height);
-      const dataUrl = camCanvas.toDataURL('image/jpeg', 0.65);
-      send({ type: 'cam_frame', data: dataUrl.split(',')[1] });
-    }, 80); // ~12.5 FPS low-latency
-    showToast('📷 Camera Streaming to PC!');
-  } catch (e) { showToast('Camera permission denied or HTTPS needed'); }
-}
-
-function stopPhoneCam() {
-  if (camTimer) { clearInterval(camTimer); camTimer = null; }
-  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
-  document.getElementById('localCamPreview').srcObject = null;
-  if (!micOn) document.getElementById('avPillBtn').classList.remove('live');
-  send({ type: 'av_stop', target: 'cam' });
-}
-
-async function togglePhoneMic() {
-  const btn = document.getElementById('micToggleBtn');
-  if (micOn) {
-    micOn = false;
-    if (micCtx) { try { micCtx.close(); } catch(e){} micCtx = null; }
-    if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
-    btn.textContent = '🎙️ Start Mic';
-    if (!camStream) document.getElementById('avPillBtn').classList.remove('live');
-    send({ type: 'av_stop', target: 'mic' });
-    return;
-  }
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { showToast('Use Syncora Android App for LAN Mic!'); return; }
-  try {
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-    micCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-    const src = micCtx.createMediaStreamSource(micStream);
-    const proc = micCtx.createScriptProcessor(2048, 1, 1);
-    proc.onaudioprocess = (ev) => {
-      if (!micOn) return;
-      const f32 = ev.inputBuffer.getChannelData(0);
-      const i16 = new Int16Array(f32.length);
-      for (let i = 0; i < f32.length; i++) i16[i] = Math.max(-32768, Math.min(32767, f32[i] * 32767));
-      const bytes = new Uint8Array(i16.buffer);
-      let bin = ''; for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-      send({ type: 'mic_audio', sr: micCtx.sampleRate, data: btoa(bin) });
-    };
-    src.connect(proc); proc.connect(micCtx.destination);
-    micOn = true; btn.textContent = '⏹ Stop Mic';
-    document.getElementById('avPillBtn').classList.add('live');
-    showToast('🎙️ Mic Streaming to PC!');
-  } catch (e) { showToast('Mic permission denied or HTTPS needed'); }
-}
-
-// ---------------- TOUCH-SCREEN, TRACKPAD, KEYBOARD, FILES, CLIPBOARD ----------------
-const pcScreenImg = document.getElementById('pcScreenImg'), touchRipple = document.getElementById('touchRipple');
-function toggleScreenStream() {
-  screenStreaming = !screenStreaming;
-  if (screenStreaming) { const mon = document.getElementById('monSelect')?.value || '0'; pcScreenImg.src = `/api/screen/mjpeg?token=${encodeURIComponent(authToken)}&monitor=${mon}&fps=12&q=60&w=1280&t=${Date.now()}`; document.getElementById('screenPlaceholder').style.display = 'none'; document.getElementById('streamToggleBtn').textContent = '⏹ Stop'; }
-  else { pcScreenImg.removeAttribute('src'); document.getElementById('screenPlaceholder').style.display = 'block'; document.getElementById('streamToggleBtn').textContent = '▶ Start Touch Screen'; }
-}
-function setTouchBtn(b) { touchButtonMode = b; document.getElementById('touchLeftBtn').classList.toggle('active', b === 'left'); document.getElementById('touchRightBtn').classList.toggle('active', b === 'right'); }
-function toggleFullscreenScreen() { const w = document.getElementById('screenWrap'); if (!document.fullscreenElement) w.requestFullscreen?.(); else document.exitFullscreen?.(); }
-function normCoords(cx, cy) {
-  const r = pcScreenImg.getBoundingClientRect(); if (!r.width || !r.height) return null;
-  const wr = document.getElementById('screenWrap').getBoundingClientRect();
-  return { nx: Math.max(0, Math.min(1, (cx - r.left) / r.width)), ny: Math.max(0, Math.min(1, (cy - r.top) / r.height)), x: cx - wr.left, y: cy - wr.top };
-}
-let scDrag = false;
-pcScreenImg.addEventListener('touchstart', (e) => { if (!screenStreaming || e.touches.length !== 1) return; e.preventDefault(); const c = normCoords(e.touches[0].clientX, e.touches[0].clientY); if (!c) return; scDrag = true; touchRipple.style.left = c.x+'px'; touchRipple.style.top = c.y+'px'; touchRipple.style.display = 'block'; send({type:'touch_abs', nx:c.nx, ny:c.ny, action:'down', button:touchButtonMode}); }, {passive:false});
-pcScreenImg.addEventListener('touchmove', (e) => { if (!scDrag || e.touches.length !== 1) return; e.preventDefault(); const c = normCoords(e.touches[0].clientX, e.touches[0].clientY); if (!c) return; touchRipple.style.left = c.x+'px'; touchRipple.style.top = c.y+'px'; send({type:'touch_abs', nx:c.nx, ny:c.ny, action:'move', button:touchButtonMode}); }, {passive:false});
-pcScreenImg.addEventListener('touchend', (e) => { if (!scDrag) return; e.preventDefault(); scDrag = false; touchRipple.style.display = 'none'; const c = normCoords(e.changedTouches[0].clientX, e.changedTouches[0].clientY); if (c) send({type:'touch_abs', nx:c.nx, ny:c.ny, action:'up', button:touchButtonMode}); }, {passive:false});
-
+// ---------------- TAB 1: TRACKPAD + INVISIBLE PHYSICAL KEYBOARD ----------------
 const pad = document.getElementById('trackpad');
-let lastX=0, lastY=0, moved=false, tStart=0, lastTap=0, maxF=0, lastSY=0;
-pad.addEventListener('touchstart', (e) => { e.preventDefault(); maxF=Math.max(maxF,e.touches.length); moved=false; tStart=Date.now(); if(e.touches.length===1){lastX=e.touches[0].clientX;lastY=e.touches[0].clientY;} else if(e.touches.length===2) lastSY=(e.touches[0].clientY+e.touches[1].clientY)/2; }, {passive:false});
-pad.addEventListener('touchmove', (e) => { e.preventDefault(); if(e.touches.length===1&&maxF===1){ const dx=(e.touches[0].clientX-lastX)*sensitivity, dy=(e.touches[0].clientY-lastY)*sensitivity; lastX=e.touches[0].clientX; lastY=e.touches[0].clientY; if(Math.abs(dx)>0.4||Math.abs(dy)>0.4){moved=true; send({type:'mouse_move',dx:Math.round(dx),dy:Math.round(dy)});} } else if(e.touches.length===2){ const cy=(e.touches[0].clientY+e.touches[1].clientY)/2, d=cy-lastSY; if(Math.abs(d)>4){moved=true; lastSY=cy; send({type:'mouse_scroll',dy:Math.round(d*4)});} } }, {passive:false});
-pad.addEventListener('touchend', (e) => { e.preventDefault(); if(e.touches.length===0){ if(!moved&&Date.now()-tStart<260){ if(maxF===2) send({type:'mouse_btn',button:'right',action:'click'}); else { const now=Date.now(); if(now-lastTap<280){send({type:'mouse_btn',button:'left',action:'double'});lastTap=0;} else {send({type:'mouse_btn',button:'left',action:'click'});lastTap=now;} } } maxF=0; } }, {passive:false});
-function toggleDragLock() { dragLocked=!dragLocked; const b=document.getElementById('dragLockBtn'); b.classList.toggle('locked',dragLocked); b.textContent=dragLocked?'Release':'Hold'; send({type:'mouse_btn',button:'left',action:dragLocked?'down':'up'}); }
+let lx = 0, ly = 0, moved = false, t0 = 0, lastTap = 0, maxF = 0, lsy = 0;
+pad.addEventListener('touchstart', (e) => {
+  if (e.target.closest('.mouse-bar')) return;
+  e.preventDefault(); maxF = Math.max(maxF, e.touches.length); moved = false; t0 = Date.now();
+  if (e.touches.length === 1) { lx = e.touches[0].clientX; ly = e.touches[0].clientY; }
+  else if (e.touches.length === 2) lsy = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+}, {passive: false});
+pad.addEventListener('touchmove', (e) => {
+  if (e.target.closest('.mouse-bar')) return;
+  e.preventDefault();
+  if (e.touches.length === 1 && maxF === 1) {
+    const dx = (e.touches[0].clientX - lx) * sens, dy = (e.touches[0].clientY - ly) * sens;
+    lx = e.touches[0].clientX; ly = e.touches[0].clientY;
+    if (Math.abs(dx) > 0.3 || Math.abs(dy) > 0.3) { moved = true; send({type:'mouse_move', dx:Math.round(dx), dy:Math.round(dy)}); }
+  } else if (e.touches.length === 2) {
+    const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2, d = (cy - lsy) * scrollSpd * 4;
+    if (Math.abs(d) > 3) { moved = true; lsy = cy; send({type:'mouse_scroll', dy:Math.round(d)}); }
+  }
+}, {passive: false});
+pad.addEventListener('touchend', (e) => {
+  if (e.target.closest('.mouse-bar')) return;
+  e.preventDefault();
+  if (e.touches.length === 0) {
+    if (!moved && Date.now() - t0 < 250) {
+      if (maxF === 2) send({type:'mouse_btn', button:'right', action:'click'});
+      else {
+        const now = Date.now();
+        if (now - lastTap < 270) { send({type:'mouse_btn', button:'left', action:'double'}); lastTap = 0; }
+        else { send({type:'mouse_btn', button:'left', action:'click'}); lastTap = now; }
+      }
+    }
+    maxF = 0;
+  }
+}, {passive: false});
 
-const kbInput = document.getElementById('kbInput');
-function setTypingMode(m) { typingMode=m; document.getElementById('modeLive').classList.toggle('active',m==='live'); document.getElementById('modeBatch').classList.toggle('active',m==='batch'); document.getElementById('sendTextBtn').textContent=m==='live'?'Send + Enter':'Send to PC'; lastLiveVal=kbInput.value; }
-kbInput.addEventListener('input', () => { if(typingMode!=='live') return; const cur=kbInput.value; let i=0; while(i<lastLiveVal.length&&i<cur.length&&lastLiveVal[i]===cur[i]) i++; const bs=lastLiveVal.length-i, add=cur.slice(i); if(bs>0) send({type:'key',key:'backspace',count:bs}); if(add.length>0) send({type:'type_text',text:add}); lastLiveVal=cur; });
-function sendComposedText() { if(typingMode==='live'){send({type:'key',key:'enter'});kbInput.value='';lastLiveVal='';return;} if(!kbInput.value) return; send({type:'type_text',text:kbInput.value}); showToast('Typed on PC!'); kbInput.value=''; lastLiveVal=''; }
-function clearKb() { kbInput.value=''; lastLiveVal=''; }
+function toggleHold() {
+  holdDown = !holdDown;
+  const b = document.getElementById('holdBtn');
+  b.classList.toggle('locked', holdDown); b.textContent = holdDown ? 'Release' : 'Hold';
+  send({type:'mouse_btn', button:'left', action: holdDown ? 'down' : 'up'});
+}
 
-function kindIcon(k) { return {drive:'💽',folder:'📁',video:'🎬',audio:'🎵',image:'🖼️',pdf:'📄'}[k]||'📄'; }
-async function loadFiles(path='') {
-  if(!authToken) return; const el=document.getElementById('fileList');
+function toggleMod(m) {
+  stickyMods[m] = !stickyMods[m];
+  document.getElementById('mod-' + m).classList.toggle('sticky', stickyMods[m]);
+}
+function activeModPrefix() {
+  const active = Object.keys(stickyMods).filter(k => stickyMods[k]);
+  active.forEach(k => { stickyMods[k] = false; document.getElementById('mod-' + k).classList.remove('sticky'); });
+  return active;
+}
+function sendKey(k) {
+  const mods = activeModPrefix();
+  if (mods.length) send({type:'hotkey', combo: [...mods, k].join('+')});
+  else send({type:'key', key: k});
+}
+
+// Spacebar cursor slide
+const sp = document.getElementById('spaceSlider');
+let spX = 0;
+sp.addEventListener('touchstart', (e) => { e.preventDefault(); spX = e.touches[0].clientX; }, {passive:false});
+sp.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  const dx = e.touches[0].clientX - spX;
+  if (Math.abs(dx) > 16) { sendKey(dx > 0 ? 'right' : 'left'); spX = e.touches[0].clientX; }
+}, {passive:false});
+
+// Invisible physical-keyboard receiver + Physical USB/BT keyboard support
+const hiddenKb = document.getElementById('hiddenKbInput');
+function focusHiddenKeyboard() { hiddenKb.value = ' '; hiddenKb.focus(); }
+hiddenKb.addEventListener('input', () => {
+  const v = hiddenKb.value;
+  if (v.length === 0) { sendKey('backspace'); hiddenKb.value = ' '; return; }
+  const added = v.startsWith(' ') ? v.slice(1) : v;
+  if (added.length > 0) {
+    const mods = activeModPrefix();
+    if (mods.length && added.length === 1) send({type:'hotkey', combo: [...mods, added.toLowerCase()].join('+')});
+    else send({type:'type_text', text: added});
+  }
+  hiddenKb.value = ' ';
+});
+window.addEventListener('keydown', (e) => {
+  if (activeTab !== 'control' && activeTab !== 'screen') return;
+  const special = { Enter:'enter', Backspace:'backspace', Tab:'tab', Escape:'escape', ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down', Delete:'delete' };
+  if (special[e.key]) { e.preventDefault(); sendKey(special[e.key]); }
+  else if ((e.ctrlKey || e.altKey || e.metaKey) && e.key.length === 1) {
+    e.preventDefault();
+    const parts = []; if (e.ctrlKey) parts.push('ctrl'); if (e.altKey) parts.push('alt'); if (e.shiftKey) parts.push('shift');
+    parts.push(e.key.toLowerCase());
+    send({type:'hotkey', combo: parts.join('+')});
+  }
+});
+
+async function pastePhoneClipboardToPC() {
+  try {
+    const txt = await navigator.clipboard.readText();
+    if (txt) { send({type:'type_text', text: txt}); toast('Pasted to PC'); }
+  } catch (e) { focusHiddenKeyboard(); toast('Tap keyboard paste button'); }
+}
+
+// ---------------- TAB 2: PC FILE EXPLORER + GALLERY SWIPE + TEXT VIEWER ----------------
+function fileSvg(k) {
+  if (k === 'drive' || k === 'folder') return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+  if (k === 'video') return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>';
+  if (k === 'image') return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>';
+  if (k === 'audio') return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
+  return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+}
+
+async function loadFiles(path = '') {
+  if (!authToken) return;
+  const el = document.getElementById('fileList');
   try {
     const data = await (await fetch(`/api/files/list?path=${encodeURIComponent(path)}&token=${encodeURIComponent(authToken)}`)).json();
-    if(!data.enabled){ el.innerHTML='<div class="off-box">🔒 <strong>PC File Access is OFF</strong><br>Enable it on Syncora PC Dashboard.</div>'; document.getElementById('curPathLabel').textContent='PC Files (OFF)'; parentPath=null; return; }
-    currentPath=data.path||''; parentPath=data.parent; document.getElementById('curPathLabel').textContent=currentPath||'All PC Drives'; document.getElementById('upDirBtn').disabled=(parentPath===null);
-    if(!data.items||!data.items.length){ el.innerHTML='<div class="off-box">Empty folder.</div>'; return; }
-    el.innerHTML=data.items.map(it=>{ const ep=encodeURIComponent(it.path), en=it.name.replace(/</g,'&lt;').replace(/'/g,'&#39;'), isS=(it.kind==='video'||it.kind==='audio'); return `<div class="file-row"><div class="file-info" onclick="${it.is_dir?`loadFiles(decodeURIComponent('${ep}'))`:(isS?`playOnPhone('${en}',decodeURIComponent('${ep}'))`:`downloadFile(decodeURIComponent('${ep}'))`)}"><span class="file-ico">${kindIcon(it.kind)}</span><div style="min-width:0"><div class="file-name">${en}</div><div class="file-meta">${it.is_dir?'Folder':it.size_str}</div></div></div><div class="f-btns">${isS?`<button class="mini-btn play" onclick="playOnPhone('${en}',decodeURIComponent('${ep}'))">▶</button>`:''}${!it.is_dir?`<button class="mini-btn" onclick="downloadFile(decodeURIComponent('${ep}'))">⬇</button>`:''}</div></div>`; }).join('');
-  } catch(e){ el.innerHTML='<div class="off-box">Load failed.</div>'; }
+    if (!data.enabled) {
+      el.innerHTML = '<div class="empty-card"><strong>PC File Access is OFF</strong><br><br>Enable PC File Access on your Syncora PC Dashboard to browse drives & media here.</div>';
+      document.getElementById('crumbText').textContent = 'Access OFF'; parentPath = null; return;
+    }
+    curPath = data.path || ''; parentPath = data.parent; curItems = data.items || [];
+    galleryItems = curItems.filter(i => i.kind === 'image' || i.kind === 'video');
+    document.getElementById('crumbText').textContent = curPath || 'PC Drives';
+    if (!curItems.length) { el.innerHTML = '<div class="empty-card">Folder is empty</div>'; return; }
+    el.innerHTML = curItems.map((it, idx) => `
+      <div class="f-row">
+        <div class="f-left" onclick="openItem(${idx})">
+          <div class="f-ico">${fileSvg(it.kind)}</div>
+          <div style="min-width:0">
+            <div class="f-name">${it.name.replace(/</g,'&lt;')}</div>
+            <div class="f-meta">${it.is_dir ? 'Folder' : it.size_str}</div>
+          </div>
+        </div>
+        ${it.kind !== 'drive' ? `<button class="icon-btn" onclick="openSheet(${idx})">⋯</button>` : ''}
+      </div>
+    `).join('');
+  } catch (e) { el.innerHTML = '<div class="empty-card">Unable to load PC files</div>'; }
 }
-function goParentDir() { if(parentPath!==null) loadFiles(parentPath); }
-function playOnPhone(n,p) { document.getElementById('playerTitle').textContent='🎬 '+n; const v=document.getElementById('phoneVideo'); v.src=`/api/files/stream?path=${encodeURIComponent(p)}&token=${encodeURIComponent(authToken)}`; document.getElementById('playerOverlay').classList.add('show'); v.play().catch(()=>{}); }
-function closePhonePlayer() { const v=document.getElementById('phoneVideo'); v.pause(); v.removeAttribute('src'); v.load(); document.getElementById('playerOverlay').classList.remove('show'); }
-function downloadFile(p) { window.open(`/api/files/download?path=${encodeURIComponent(p)}&token=${encodeURIComponent(authToken)}`, '_blank'); }
-async function handleUploadFiles(files) { for(const f of files){ showToast('Uploading '+f.name+'...'); const d=await(await fetch(`/api/files/upload?path=${encodeURIComponent(currentPath)}&filename=${encodeURIComponent(f.name)}&token=${encodeURIComponent(authToken)}`,{method:'POST',body:f})).json(); showToast(d.ok?'Uploaded: '+d.name:'Failed'); } document.getElementById('uploadPicker').value=''; loadFiles(currentPath); }
-async function handleCastMovie(files) { if(!files.length) return; showToast('Casting to PC...'); const d=await(await fetch(`/api/cast/phone-media?filename=${encodeURIComponent(files[0].name)}&token=${encodeURIComponent(authToken)}`,{method:'POST',body:files[0]})).json(); showToast(d.ok?'🎬 Playing on PC!':'Failed'); document.getElementById('castPicker').value=''; }
-async function createNewFolder() { const n=prompt('Folder name:'); if(!n) return; if((await(await fetch(`/api/files/mkdir?token=${encodeURIComponent(authToken)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:currentPath,name:n})})).json()).ok){ showToast('Created!'); loadFiles(currentPath); } }
 
-function updateClipUI(t,h) { latestPcClip=t||''; document.getElementById('pcClipText').textContent=latestPcClip||'(Empty)'; if(h&&h.length){ document.getElementById('clipHist').innerHTML=h.map((x,i)=>`<div class="hist-item" onclick="useHist(${i})"><span class="tag">${x.source.toUpperCase()}</span><span class="txt">${x.text.replace(/</g,'&lt;')}</span></div>`).join(''); window._clipHist=h; } }
-function useHist(i) { const it=(window._clipHist||[])[i]; if(!it) return; navigator.clipboard?.writeText(it.text); send({type:'clipboard_set',text:it.text}); showToast('Synced!'); }
-function copyPcClip() { if(latestPcClip) navigator.clipboard?.writeText(latestPcClip).then(()=>showToast('Copied!')); }
-function sendPhoneClip() { const t=document.getElementById('phoneClipInput').value; if(!t) return; send({type:'clipboard_set',text:t}); showToast('Sent!'); document.getElementById('phoneClipInput').value=''; }
-async function pasteAndSend() { try{ const t=await navigator.clipboard.readText(); if(t){send({type:'clipboard_set',text:t}); showToast('Synced!');} }catch(e){showToast('Box me paste karke Send dabayein');} }
+function goUpDir() { if (parentPath !== null) loadFiles(parentPath); }
+
+function openItem(idx) {
+  const it = curItems[idx]; if (!it) return;
+  if (it.is_dir) { loadFiles(it.path); return; }
+  if (it.kind === 'image' || it.kind === 'video') {
+    galIdx = galleryItems.findIndex(g => g.path === it.path);
+    renderGallery();
+    document.getElementById('galleryOverlay').classList.add('show');
+    return;
+  }
+  if (it.kind === 'audio') {
+    const bar = document.getElementById('audioBar'), a = document.getElementById('audioEl');
+    document.getElementById('audioName').textContent = it.name;
+    a.src = `/api/files/stream?path=${encodeURIComponent(it.path)}&token=${encodeURIComponent(authToken)}`;
+    bar.classList.add('show'); a.play().catch(()=>{});
+    return;
+  }
+  if (it.kind === 'text') {
+    fetch(`/api/files/text?path=${encodeURIComponent(it.path)}&token=${encodeURIComponent(authToken)}`)
+      .then(r => r.json()).then(d => {
+        document.getElementById('textTitle').textContent = d.name || it.name;
+        document.getElementById('textBody').textContent = d.text || '';
+        document.getElementById('textOverlay').classList.add('show');
+      });
+    return;
+  }
+  window.open(`/api/files/download?path=${encodeURIComponent(it.path)}&token=${encodeURIComponent(authToken)}`, '_blank');
+}
+
+function renderGallery() {
+  const it = galleryItems[galIdx]; if (!it) return;
+  document.getElementById('galTitle').textContent = `${galIdx + 1}/${galleryItems.length} • ${it.name}`;
+  const url = `/api/files/stream?path=${encodeURIComponent(it.path)}&token=${encodeURIComponent(authToken)}`;
+  const st = document.getElementById('galStage');
+  st.innerHTML = it.kind === 'video' ? `<video src="${url}" controls autoplay playsinline></video>` : `<img src="${url}" alt="${it.name}">`;
+}
+function stepGallery(dir) { if (!galleryItems.length) return; galIdx = (galIdx + dir + galleryItems.length) % galleryItems.length; renderGallery(); }
+function closeGallery() { document.getElementById('galStage').innerHTML = ''; document.getElementById('galleryOverlay').classList.remove('show'); }
+let gx0 = 0;
+document.getElementById('galStage').addEventListener('touchstart', (e) => { gx0 = e.touches[0].clientX; });
+document.getElementById('galStage').addEventListener('touchend', (e) => {
+  const dx = e.changedTouches[0].clientX - gx0;
+  if (Math.abs(dx) > 55) stepGallery(dx < 0 ? 1 : -1);
+});
+
+function closeAudio() { const a = document.getElementById('audioEl'); a.pause(); a.removeAttribute('src'); document.getElementById('audioBar').classList.remove('show'); }
+
+function openSheet(idx) {
+  sheetItem = curItems[idx];
+  document.getElementById('sheetFileName').textContent = sheetItem.name;
+  document.getElementById('fileSheet').classList.add('show');
+}
+async function sheetAction(act) {
+  document.getElementById('fileSheet').classList.remove('show');
+  if (!sheetItem) return;
+  if (act === 'download') window.open(`/api/files/download?path=${encodeURIComponent(sheetItem.path)}&token=${encodeURIComponent(authToken)}`, '_blank');
+  else if (act === 'rename') {
+    const nn = prompt('New name:', sheetItem.name); if (!nn) return;
+    await fetch(`/api/files/rename?token=${encodeURIComponent(authToken)}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({path:sheetItem.path, new_name:nn})});
+    loadFiles(curPath); toast('Renamed');
+  } else if (act === 'move') {
+    const dest = prompt('Destination folder path:', curPath); if (!dest) return;
+    await fetch(`/api/files/move?token=${encodeURIComponent(authToken)}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({path:sheetItem.path, dest_dir:dest})});
+    loadFiles(curPath); toast('Moved');
+  } else if (act === 'delete') {
+    if (!confirm('Delete ' + sheetItem.name + '?')) return;
+    await fetch(`/api/files/delete?token=${encodeURIComponent(authToken)}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({path:sheetItem.path})});
+    loadFiles(curPath); toast('Deleted');
+  }
+}
+async function createFolder() {
+  const n = prompt('Folder name:'); if (!n) return;
+  await fetch(`/api/files/mkdir?token=${encodeURIComponent(authToken)}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({path:curPath, name:n})});
+  loadFiles(curPath); toast('Folder created');
+}
+async function handleUpload(files) {
+  for (const f of files) {
+    toast('Uploading ' + f.name + '...');
+    await fetch(`/api/files/upload?path=${encodeURIComponent(curPath)}&filename=${encodeURIComponent(f.name)}&token=${encodeURIComponent(authToken)}`, {method:'POST', body:f});
+  }
+  document.getElementById('uploadPicker').value = ''; loadFiles(curPath); toast('Upload complete');
+}
+
+// ---------------- TAB 3: SMART SCREEN (ONLY STREAMS WHEN ACTIVE!) ----------------
+const scImg = document.getElementById('pcScreenImg');
+function startScreenStream() {
+  const mon = document.getElementById('monSelect').value || '0';
+  scImg.src = `/api/screen/mjpeg?token=${encodeURIComponent(authToken)}&monitor=${mon}&fps=12&q=62&w=1280&t=${Date.now()}`;
+}
+function stopScreenStream() { scImg.removeAttribute('src'); }
+function restartScreenIfActive() { if (activeTab === 'screen') startScreenStream(); }
+function toggleTouchAllow() {
+  touchAllow = !touchAllow;
+  const b = document.getElementById('touchAllowBtn');
+  b.classList.toggle('on', touchAllow); b.textContent = touchAllow ? 'Touch: ON' : 'Touch: OFF';
+}
+function toggleAudioMute() {
+  audioMuted = !audioMuted;
+  const b = document.getElementById('audioMuteBtn');
+  b.textContent = audioMuted ? 'Audio: Muted' : 'Audio: ON';
+}
+function toggleFullscreen() {
+  const st = document.getElementById('screenStage');
+  if (!document.fullscreenElement) { st.requestFullscreen?.(); document.getElementById('floatKbBtn').style.display = touchAllow ? 'block' : 'none'; }
+  else { document.exitFullscreen?.(); document.getElementById('floatKbBtn').style.display = 'none'; }
+}
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) document.getElementById('floatKbBtn').style.display = 'none';
+});
+function scNorm(cx, cy) {
+  const r = scImg.getBoundingClientRect(); if (!r.width || !r.height) return null;
+  return { nx: Math.max(0, Math.min(1, (cx - r.left) / r.width)), ny: Math.max(0, Math.min(1, (cy - r.top) / r.height)) };
+}
+let scDrag = false;
+scImg.addEventListener('touchstart', (e) => { if (!touchAllow || e.touches.length !== 1) return; e.preventDefault(); const c = scNorm(e.touches[0].clientX, e.touches[0].clientY); if (c) { scDrag = true; send({type:'touch_abs', nx:c.nx, ny:c.ny, action:'down', button:'left'}); } }, {passive:false});
+scImg.addEventListener('touchmove', (e) => { if (!scDrag || e.touches.length !== 1) return; e.preventDefault(); const c = scNorm(e.touches[0].clientX, e.touches[0].clientY); if (c) send({type:'touch_abs', nx:c.nx, ny:c.ny, action:'move', button:'left'}); }, {passive:false});
+scImg.addEventListener('touchend', (e) => { if (!scDrag) return; e.preventDefault(); scDrag = false; const c = scNorm(e.changedTouches[0].clientX, e.changedTouches[0].clientY); if (c) send({type:'touch_abs', nx:c.nx, ny:c.ny, action:'up', button:'left'}); }, {passive:false});
+
+// ---------------- TAB 4: SETTINGS ----------------
+function setSens(v) { sens = parseFloat(v); localStorage.setItem('syncora_sens', v); document.getElementById('sensTxt').textContent = sens.toFixed(1) + 'x'; }
+function setScrollSpeed(v) { scrollSpd = parseFloat(v); localStorage.setItem('syncora_scroll', v); document.getElementById('scrollTxt').textContent = scrollSpd.toFixed(1) + 'x'; }
+
+function onCamShareToggle(on) {
+  if (window.SyncoraNative && typeof window.SyncoraNative.setCameraShare === 'function') {
+    window.SyncoraNative.setCameraShare(on);
+  } else toast(on ? 'Camera Share ON (Use Android App)' : 'Camera Share OFF');
+}
+function onMicShareToggle(on) {
+  if (window.SyncoraNative && typeof window.SyncoraNative.setMicShare === 'function') {
+    window.SyncoraNative.setMicShare(on);
+  } else toast(on ? 'Mic Share ON (Use Android App)' : 'Mic Share OFF');
+}
+function onScreenShareToggle(on) {
+  if (window.SyncoraNative && typeof window.SyncoraNative.setScreenShare === 'function') {
+    window.SyncoraNative.setScreenShare(on);
+  } else toast(on ? 'Screen Share ON (Use Android App)' : 'Screen Share OFF');
+}
+async function setMonPos(pos, btn) {
+  document.querySelectorAll('#posSeg button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  await fetch('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ monitor_position: pos }) });
+  toast('2nd Monitor: ' + pos.toUpperCase());
+}
+function copyPcClipboard() { if (latestPcClip) navigator.clipboard?.writeText(latestPcClip).then(() => toast('Copied PC Clipboard')); }
+function disconnectPC() {
+  localStorage.removeItem('syncora_token');
+  if (ws) ws.close();
+  if (window.SyncoraNative && typeof window.SyncoraNative.disconnectToLauncher === 'function') window.SyncoraNative.disconnectToLauncher();
+  else location.href = '/';
+}
 
 connectWS();
 </script>

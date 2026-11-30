@@ -19,6 +19,7 @@ android {
         getByName("main") {
             manifest.srcFile("src/AndroidManifest.xml")
             java.setSrcDirs(listOf("src"))
+            res.setSrcDirs(listOf("src/res"))
         }
     }
 
@@ -41,4 +42,5 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.webkit:webkit:1.11.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

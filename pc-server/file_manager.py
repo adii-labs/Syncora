@@ -1,17 +1,15 @@
-"""
-Syncora — Phase 2 File Manager & HTTP 206 Range Media Streaming Engine
-Zero external dependencies! Supports:
-  - Toggleable PC File Access (OFF by default for privacy)
-  - Scope modes: "home" (User Home Folder), "all_drives" (Windows C:\, D:\, etc.), or custom folder
-  - Directory listing (folders first, media classification, sizes, timestamps)
-  - Path traversal protection
-  - HTTP 206 Partial Content byte-range streaming for instant Movie/Audio playback & seeking
-  - Streaming file uploads (Phone -> PC) + Phone -> PC Cinema Casting
+r"""
+Syncora v1.0.0 — Full PC File Explorer & HTTP 206 Range Media Streaming Engine
+Supports:
+  - Toggleable PC File Access (OFF by default; defaults to All Drives when enabled)
+  - Browse drives/folders, Upload, Download, Mkdir, Rename, Delete, Move
+  - Live Text/Code Preview (without downloading) + HTTP 206 Range Media Streaming
 """
 
 import mimetypes
 import os
 import re
+import shutil
 import string
 import sys
 from pathlib import Path
@@ -19,6 +17,7 @@ from pathlib import Path
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".ogg"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".flac", ".aac", ".opus"}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
+TEXT_EXTS = {".txt", ".md", ".py", ".js", ".ts", ".html", ".css", ".json", ".xml", ".csv", ".log", ".bat", ".sh", ".kt", ".java", ".c", ".cpp", ".yml", ".yaml", ".ini"}
 
 
 def format_size(n: int) -> str:
@@ -61,6 +60,8 @@ def classify_file(path: Path) -> str:
         return "audio"
     if ext in IMAGE_EXTS:
         return "image"
+    if ext in TEXT_EXTS:
+        return "text"
     if ext == ".pdf":
         return "pdf"
     return "file"
@@ -68,8 +69,8 @@ def classify_file(path: Path) -> str:
 
 class SyncoraFileManager:
     def __init__(self, base_dir: Path):
-        self.enabled: bool = False  # Privacy-first: user toggles ON from PC Dashboard
-        self.scope: str = "home"  # "home" | "all_drives" | "custom"
+        self.enabled: bool = False
+        self.scope: str = "all_drives"  # "all_drives" | "home" | "custom"
         self.home_dir: Path = Path.home().resolve()
         self.custom_root: Path = self.home_dir
         self.received_dir: Path = (base_dir / "Syncora_Received").resolve()
@@ -96,26 +97,20 @@ class SyncoraFileManager:
         return self.get_settings()
 
     def get_root_path(self) -> Path:
-        if self.scope == "custom":
-            return self.custom_root
-        return self.home_dir
+        return self.custom_root if self.scope == "custom" else self.home_dir
 
     def resolve_safe_path(self, req_path: str, allow_received: bool = False) -> Path:
-        """Resolve a requested path while preventing path-traversal outside allowed scope."""
         if not req_path:
             return self.get_root_path()
         target = Path(req_path).expanduser().resolve()
-
         if allow_received:
             try:
                 target.relative_to(self.received_dir)
                 return target
             except ValueError:
                 pass
-
         if self.scope == "all_drives":
             return target
-
         root = self.get_root_path()
         try:
             target.relative_to(root)
@@ -125,20 +120,9 @@ class SyncoraFileManager:
 
     def list_directory(self, req_path: str = "") -> dict:
         if not self.enabled:
-            return {
-                "enabled": False,
-                "error": "PC File Access is OFF. Enable it on the Syncora PC Dashboard.",
-                "items": [],
-            }
-
-        # Special root listing when scope == "all_drives" and no path given
+            return {"enabled": False, "error": "PC File Access is OFF. Enable it on Syncora PC Dashboard.", "items": []}
         if self.scope == "all_drives" and not req_path:
-            return {
-                "enabled": True,
-                "path": "",
-                "parent": None,
-                "items": get_windows_drives(),
-            }
+            return {"enabled": True, "path": "", "parent": None, "items": get_windows_drives()}
 
         target = self.resolve_safe_path(req_path)
         if not target.exists() or not target.is_dir():
@@ -167,35 +151,73 @@ class SyncoraFileManager:
             raise PermissionError(f"Permission denied reading: {target}")
 
         items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
-
         parent = None
         if self.scope == "all_drives":
-            if target.parent != target:
-                parent = str(target.parent)
-            else:
-                parent = ""  # Back to drives list
+            parent = str(target.parent) if target.parent != target else ""
         else:
-            root = self.get_root_path()
-            if target != root:
+            if target != self.get_root_path():
                 parent = str(target.parent)
 
-        return {
-            "enabled": True,
-            "path": str(target),
-            "parent": parent,
-            "items": items[:500],
-        }
+        return {"enabled": True, "path": str(target), "parent": parent, "items": items[:500]}
 
     def make_dir(self, req_path: str, folder_name: str) -> str:
         if not self.enabled:
             raise PermissionError("PC File Access is OFF.")
         parent = self.resolve_safe_path(req_path)
-        safe_name = sanitize_filename(folder_name)
-        new_dir = (parent / safe_name).resolve()
-        # Re-verify inside allowed scope
+        new_dir = (parent / sanitize_filename(folder_name)).resolve()
         self.resolve_safe_path(str(new_dir))
         new_dir.mkdir(parents=True, exist_ok=True)
         return str(new_dir)
+
+    def rename_item(self, req_path: str, new_name: str) -> str:
+        if not self.enabled:
+            raise PermissionError("PC File Access is OFF.")
+        src = self.resolve_safe_path(req_path)
+        if not src.exists():
+            raise FileNotFoundError("File or folder not found.")
+        dst = (src.parent / sanitize_filename(new_name)).resolve()
+        self.resolve_safe_path(str(dst))
+        src.rename(dst)
+        return str(dst)
+
+    def delete_item(self, req_path: str) -> bool:
+        if not self.enabled:
+            raise PermissionError("PC File Access is OFF.")
+        target = self.resolve_safe_path(req_path)
+        if not target.exists():
+            raise FileNotFoundError("File or folder not found.")
+        # Prevent deleting drive root or home root
+        if target.parent == target or target == self.home_dir:
+            raise PermissionError("Cannot delete root directory.")
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+        return True
+
+    def move_item(self, src_path: str, dest_dir_path: str) -> str:
+        if not self.enabled:
+            raise PermissionError("PC File Access is OFF.")
+        src = self.resolve_safe_path(src_path)
+        dest_dir = self.resolve_safe_path(dest_dir_path)
+        if not src.exists():
+            raise FileNotFoundError("Source not found.")
+        if not dest_dir.exists() or not dest_dir.is_dir():
+            raise FileNotFoundError("Destination folder not found.")
+        dst = (dest_dir / src.name).resolve()
+        self.resolve_safe_path(str(dst))
+        shutil.move(str(src), str(dst))
+        return str(dst)
+
+    def read_text_preview(self, req_path: str, max_bytes: int = 200_000) -> dict:
+        if not self.enabled:
+            raise PermissionError("PC File Access is OFF.")
+        fp = self.resolve_safe_path(req_path)
+        if not fp.exists() or not fp.is_file():
+            raise FileNotFoundError("File not found.")
+        raw = fp.read_bytes()[:max_bytes]
+        text = raw.decode("utf-8", errors="replace")
+        return {"name": fp.name, "size": fp.stat().st_size, "truncated": fp.stat().st_size > max_bytes, "text": text}
 
     def get_upload_destination(self, req_path: str, filename: str, for_cast: bool = False) -> Path:
         safe_name = sanitize_filename(filename)
@@ -206,7 +228,6 @@ class SyncoraFileManager:
             if not dest_dir.is_dir():
                 dest_dir = self.received_dir
         dest = dest_dir / safe_name
-        # Avoid overwriting existing files silently
         if dest.exists():
             stem, suf = dest.stem, dest.suffix
             counter = 1
@@ -216,7 +237,6 @@ class SyncoraFileManager:
         return dest
 
     def parse_range_header(self, range_header: str, file_size: int):
-        """Parse HTTP Range header -> (start, end, is_partial)."""
         if not range_header or not range_header.startswith("bytes="):
             return 0, max(0, file_size - 1), False
         spec = range_header[len("bytes="):].split(",")[0].strip()
@@ -240,13 +260,8 @@ class SyncoraFileManager:
     def guess_mime(self, path: Path) -> str:
         ext = path.suffix.lower()
         overrides = {
-            ".mp4": "video/mp4",
-            ".webm": "video/webm",
-            ".mkv": "video/x-matroska",
-            ".mov": "video/quicktime",
-            ".mp3": "audio/mpeg",
-            ".wav": "audio/wav",
-            ".m4a": "audio/mp4",
+            ".mp4": "video/mp4", ".webm": "video/webm", ".mkv": "video/x-matroska",
+            ".mov": "video/quicktime", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4",
         }
         if ext in overrides:
             return overrides[ext]
