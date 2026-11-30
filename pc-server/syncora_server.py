@@ -399,9 +399,9 @@ class SyncoraServer:
 
     async def _receive_stream_upload(self, reader: asyncio.StreamReader, content_length: int, dest: Path) -> int:
         written = 0
-        with open(dest, "wb") as f:
+        with open(dest, "wb", buffering=1048576) as f:
             while written < content_length:
-                chunk = await reader.read(min(65536, content_length - written))
+                chunk = await reader.read(min(524288, content_length - written))
                 if not chunk:
                     break
                 f.write(chunk)
@@ -684,7 +684,8 @@ class SyncoraServer:
                 req_path = (query.get("path") or [""])[0]
                 fname = urllib.parse.unquote((query.get("filename") or [headers.get("x-filename", "upload.bin")])[0])
                 try:
-                    dest = self.files.get_upload_destination(req_path, fname, for_cast=is_cast)
+                    relpath = urllib.parse.unquote((query.get("relpath") or [""])[0])
+                    dest = self.files.get_upload_destination(req_path, fname, for_cast=is_cast, relpath=relpath)
                     written = await self._receive_stream_upload(reader, content_length, dest)
                     if is_cast:
                         stream_url = f"/api/files/stream?path={urllib.parse.quote(str(dest))}&cast=1"
@@ -751,7 +752,9 @@ class SyncoraServer:
                 sr = int((query.get("sr") or ["16000"])[0])
                 body = await reader.readexactly(content_length) if content_length > 0 else b""
                 lvl = self.av.push_mic_pcm(body, sample_rate=sr)
-                await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
+                st = self.av.get_status()
+                st["mic_level"] = lvl
+                await self.broadcast_dashboards({"type": "av_status", "status": st})
                 await self._send_json(writer, {"ok": True, "level": lvl})
                 await self._safe_close(writer)
                 return
@@ -987,6 +990,9 @@ class SyncoraServer:
         if mtype == "key":
             self.engine.press_key(str(msg.get("key", "")), msg.get("count", 1))
             return
+        if mtype == "key_state":
+            self.engine.key_state(str(msg.get("key", "")), str(msg.get("state", "down")))
+            return
         if mtype == "hotkey":
             combo = str(msg.get("combo", ""))
             if combo:
@@ -1015,31 +1021,82 @@ class SyncoraServer:
             return
         self._audio_stop.clear()
 
+        def _send_pcm(pcm16_bytes: bytes, sr: int):
+            b64 = base64.b64encode(pcm16_bytes).decode("ascii")
+            msg = json.dumps({"type": "pc_audio", "sr": sr, "pcm": b64})
+            for c in list(self.audio_subscribers):
+                if not c.closed:
+                    asyncio.run_coroutine_threadsafe(c.send_text(msg), loop)
+
         def _worker():
+            # Path 1: Try pyaudiowpatch (native Windows WASAPI loopback — works without Stereo Mix!)
+            try:
+                import pyaudiowpatch as pyaudio
+                import numpy as np
+                pa = pyaudio.PyAudio()
+                try:
+                    wasapi = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
+                    def_spk = pa.get_device_info_by_index(wasapi["defaultOutputDevice"])
+                    loopback = None
+                    for dev in pa.get_loopback_device_info_generator():
+                        if def_spk["name"] in dev["name"]:
+                            loopback = dev
+                            break
+                    if loopback:
+                        sr = int(loopback["defaultSampleRate"])
+                        ch = max(1, int(loopback["maxInputChannels"]))
+                        frames = int(sr * 0.06)
+                        stream = pa.open(format=pyaudio.paInt16, channels=ch, rate=sr, input=True,
+                                         input_device_index=loopback["index"], frames_per_buffer=frames)
+                        asyncio.run_coroutine_threadsafe(self.broadcast_phones({"type": "pc_audio_status", "ok": True}), loop)
+                        while not self._audio_stop.is_set() and self.audio_subscribers:
+                            raw = stream.read(frames, exception_on_overflow=False)
+                            if ch > 1:
+                                arr = np.frombuffer(raw, dtype="<i2").reshape(-1, ch)
+                                raw = arr.mean(axis=1).astype("<i2").tobytes()
+                            _send_pcm(raw, sr)
+                        stream.stop_stream(); stream.close()
+                        return
+                finally:
+                    pa.terminate()
+            except Exception:
+                pass
+
+            # Path 2: Safe sounddevice scan (NEVER pass device = -1!)
             try:
                 import sounddevice as sd
                 import numpy as np
             except Exception:
                 asyncio.run_coroutine_threadsafe(
-                    self.broadcast_phones({"type": "pc_audio_status", "ok": False, "reason": "Run Setup_Virtual_Cam_Mic.bat to install sounddevice for PC audio."}),
+                    self.broadcast_phones({"type": "pc_audio_status", "ok": False, "reason": "Run Setup_Virtual_Cam_Mic.bat (or pip install pyaudiowpatch) for PC audio."}),
                     loop,
                 )
                 return
 
             sr = 22050
-            block = 1323  # ~60ms chunks
+            block = 1323
             stream = None
             try:
                 devs = sd.query_devices()
                 chosen = None
+                fallback = None
                 for idx, d in enumerate(devs):
                     if d.get("max_input_channels", 0) > 0:
                         nm = str(d.get("name", "")).lower()
                         if any(k in nm for k in ("stereo mix", "loopback", "cable output", "what u hear", "wave out")):
                             chosen = idx
                             break
+                        if fallback is None:
+                            fallback = idx
                 if chosen is None:
-                    chosen = sd.default.device[0] if isinstance(sd.default.device, (list, tuple)) else sd.default.device
+                    def_in = sd.default.device[0] if isinstance(sd.default.device, (list, tuple)) else sd.default.device
+                    chosen = def_in if (isinstance(def_in, int) and def_in >= 0) else fallback
+                if chosen is None or chosen < 0:
+                    asyncio.run_coroutine_threadsafe(
+                        self.broadcast_phones({"type": "pc_audio_status", "ok": False, "reason": "No PC audio loopback device found. Install pyaudiowpatch or enable Stereo Mix."}),
+                        loop,
+                    )
+                    return
 
                 def _cb(indata, frames, time_info, status):
                     if self._audio_stop.is_set() or not self.audio_subscribers:
@@ -1047,32 +1104,24 @@ class SyncoraServer:
                     try:
                         mono = indata[:, 0] if indata.ndim > 1 else indata
                         pcm16 = np.clip(mono * 32767.0, -32768, 32767).astype("<i2").tobytes()
-                        b64 = base64.b64encode(pcm16).decode("ascii")
-                        msg = json.dumps({"type": "pc_audio", "sr": sr, "pcm": b64})
-                        for c in list(self.audio_subscribers):
-                            if not c.closed:
-                                asyncio.run_coroutine_threadsafe(c.send_text(msg), loop)
+                        _send_pcm(pcm16, sr)
                     except Exception:
                         pass
 
                 stream = sd.InputStream(device=chosen, channels=1, samplerate=sr, blocksize=block, dtype="float32", callback=_cb)
                 stream.start()
-                asyncio.run_coroutine_threadsafe(
-                    self.broadcast_phones({"type": "pc_audio_status", "ok": True}),
-                    loop,
-                )
+                asyncio.run_coroutine_threadsafe(self.broadcast_phones({"type": "pc_audio_status", "ok": True}), loop)
                 while not self._audio_stop.is_set() and self.audio_subscribers:
                     time.sleep(0.15)
             except Exception as e:
                 asyncio.run_coroutine_threadsafe(
-                    self.broadcast_phones({"type": "pc_audio_status", "ok": False, "reason": f"PC audio unavailable ({e}). Enable Stereo Mix or VB-Cable."}),
+                    self.broadcast_phones({"type": "pc_audio_status", "ok": False, "reason": f"PC audio unavailable: {e}"}),
                     loop,
                 )
             finally:
                 try:
                     if stream:
-                        stream.stop()
-                        stream.close()
+                        stream.stop(); stream.close()
                 except Exception:
                     pass
 

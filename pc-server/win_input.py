@@ -198,6 +198,17 @@ class SyncoraInputEngine:
             events.extend([d, u])
         self._send_inputs(events)
 
+
+    def key_state(self, key_name: str, state: str = "down"):
+        """Press and HOLD (down) or RELEASE (up) a real hardware key (e.g. Alt for Alt+Tab)."""
+        vk = VK_MAP.get(key_name.lower())
+        if not vk or not IS_WINDOWS:
+            return
+        flags = KEYEVENTF_KEYUP if state.lower() == "up" else 0
+        inp = INPUT(type=INPUT_KEYBOARD)
+        inp.union.ki = KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0)
+        self._send_inputs([inp])
+
     def press_hotkey(self, combo: str):
         parts = [p.strip().lower() for p in combo.split("+") if p.strip()]
         vks = [VK_MAP[p] for p in parts if p in VK_MAP]
@@ -330,7 +341,7 @@ class SyncoraInputEngine:
             gti.cbSize = ctypes.sizeof(GUITHREADINFO)
             if user32.GetGUIThreadInfo(0, ctypes.byref(gti)):
                 # GUI_CARETBLINKING = 0x1 or active caret handle with non-zero rect
-                if gti.hwndCaret or (gti.flags & 0x1) or (gti.rcCaret.bottom > gti.rcCaret.top):
+                if (gti.flags & 0x1) and gti.hwndCaret:
                     return True
             class POINT(ctypes.Structure):
                 _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]

@@ -339,7 +339,7 @@ class SyncoraFileManager:
         text = raw.decode("utf-8", errors="replace")
         return {"name": fp.name, "size": fp.stat().st_size, "truncated": fp.stat().st_size > max_bytes, "text": text}
 
-    def get_upload_destination(self, req_path: str, filename: str, for_cast: bool = False) -> Path:
+    def get_upload_destination(self, req_path: str, filename: str, for_cast: bool = False, relpath: str = "") -> Path:
         safe_name = sanitize_filename(filename)
         if for_cast or not req_path or not self.enabled:
             dest_dir = self.received_dir
@@ -347,6 +347,14 @@ class SyncoraFileManager:
             dest_dir = self.resolve_safe_path(req_path)
             if not dest_dir.is_dir():
                 dest_dir = self.received_dir
+        if relpath:
+            parts = [sanitize_filename(seg) for seg in relpath.replace("\\", "/").split("/") if seg and seg not in (".", "..")]
+            if len(parts) > 1:
+                dest_dir = (dest_dir / Path(*parts[:-1])).resolve()
+                self.resolve_safe_path(str(dest_dir), allow_received=True)
+                dest_dir.mkdir(parents=True, exist_ok=True)
+            if parts:
+                safe_name = parts[-1]
         dest = dest_dir / safe_name
         if dest.exists():
             stem, suf = dest.stem, dest.suffix

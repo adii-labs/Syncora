@@ -53,6 +53,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.journeyapps.barcodescanner.BarcodeCallback
 import com.journeyapps.barcodescanner.BarcodeResult
 import com.journeyapps.barcodescanner.DecoratedBarcodeView
+import com.journeyapps.barcodescanner.camera.CenterCropStrategy
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -93,15 +94,25 @@ class MainActivity : AppCompatActivity() {
     private var currentPcBaseUrl: String = ""
     private var currentPcToken: String = ""
     private var screenCapture: PhoneScreenCapture? = null
+    private var avStreamer: CameraMicStreamer? = null
+    private var pendingPermAction: String? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
     data class DiscoveredPC(val name: String, val ip: String, val port: Int)
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val act = pendingPermAction
+        pendingPermAction = null
         if (!granted) {
-            Toast.makeText(this, "Permission required — open App Settings to enable", Toast.LENGTH_SHORT).show()
-        } else if (qrFrame != null && !qrCameraActive) {
-            startInlineQrScanner()
+            if (act == "cam") notifyWebAv("cam", false, "Camera permission denied")
+            else if (act == "mic") notifyWebAv("mic", false, "Mic permission denied")
+            else Toast.makeText(this, "Permission required — open App Settings to enable", Toast.LENGTH_SHORT).show()
+            return@registerForActivityResult
+        }
+        when (act) {
+            "qr" -> if (qrFrame != null && !qrCameraActive) startInlineQrScanner()
+            "cam" -> startNativeCam()
+            "mic" -> startNativeMic()
         }
     }
 
@@ -162,14 +173,34 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setCameraShare(enabled: Boolean) {
             runOnUiThread {
-                if (enabled) ensurePermissionOrSettings(Manifest.permission.CAMERA, "camera_asked")
+                if (enabled) {
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        startNativeCam()
+                    } else {
+                        pendingPermAction = "cam"
+                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                } else {
+                    avStreamer?.stopCameraStream()
+                    notifyWebAv("cam", false, "Camera stopped")
+                }
             }
         }
 
         @JavascriptInterface
         fun setMicShare(enabled: Boolean) {
             runOnUiThread {
-                if (enabled) ensurePermissionOrSettings(Manifest.permission.RECORD_AUDIO, "mic_asked")
+                if (enabled) {
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        startNativeMic()
+                    } else {
+                        pendingPermAction = "mic"
+                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                } else {
+                    avStreamer?.stopMicStream()
+                    notifyWebAv("mic", false, "Mic stopped")
+                }
             }
         }
 
@@ -204,7 +235,7 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun disconnectToLauncher() {
             runOnUiThread {
-                screenCapture?.stop(); screenCapture = null
+                screenCapture?.stop(); screenCapture = null; avStreamer?.stopAll(); avStreamer = null
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
                 webView?.destroy()
@@ -294,8 +325,36 @@ class MainActivity : AppCompatActivity() {
         activePolling.set(false)
         otpPolling.set(false)
         screenCapture?.stop()
+        avStreamer?.stopAll()
         pendingDialog?.dismiss()
         super.onDestroy()
+    }
+
+    private fun getOrCreateAvStreamer(): CameraMicStreamer? {
+        if (currentPcBaseUrl.isBlank()) return null
+        if (avStreamer == null) avStreamer = CameraMicStreamer(currentPcBaseUrl, currentPcToken)
+        return avStreamer
+    }
+
+    private fun startNativeCam() {
+        val st = getOrCreateAvStreamer()
+        if (st == null) { notifyWebAv("cam", false, "Not connected to PC"); return }
+        st.startCameraStream(this)
+        notifyWebAv("cam", true, "Camera LIVE on PC")
+    }
+
+    private fun startNativeMic() {
+        val st = getOrCreateAvStreamer()
+        if (st == null) { notifyWebAv("mic", false, "Not connected to PC"); return }
+        st.startMicStream()
+        notifyWebAv("mic", true, "Mic LIVE on PC")
+    }
+
+    private fun notifyWebAv(kind: String, ok: Boolean, msg: String) {
+        val safeMsg = msg.replace("'", "")
+        webView?.post {
+            webView?.evaluateJavascript("window.onSyncoraAvResult && window.onSyncoraAvResult('$kind', $ok, '$safeMsg')", null)
+        }
     }
 
     private fun startBridgeService() {
@@ -446,8 +505,11 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setOnClickListener {
-                if (ensurePermissionOrSettings(Manifest.permission.CAMERA, "camera_asked")) {
+                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                     startInlineQrScanner()
+                } else {
+                    pendingPermAction = "qr"
+                    permissionLauncher.launch(Manifest.permission.CAMERA)
                 }
             }
         }
@@ -533,6 +595,7 @@ class MainActivity : AppCompatActivity() {
         qrPlaceholder?.visibility = View.GONE
         val bv = DecoratedBarcodeView(this).apply {
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            barcodeView.previewScalingStrategy = CenterCropStrategy()
             statusView?.visibility = View.GONE
             setOnClickListener { stopInlineQrScanner() }
         }
