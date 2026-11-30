@@ -1,23 +1,40 @@
 r"""
-Syncora v1.0.0 — Full PC File Explorer & HTTP 206 Range Media Streaming Engine
+Syncora v1.0.0 — Full PC File Explorer, Thumbnails, Copy/Move & HTTP 206 Range Streaming
 Supports:
   - Toggleable PC File Access (OFF by default; defaults to All Drives when enabled)
-  - Browse drives/folders, Upload, Download, Mkdir, Rename, Delete, Move
-  - Live Text/Code Preview (without downloading) + HTTP 206 Range Media Streaming
+  - Hidden-file filtering (OFF by default) + Sorting (Name, Date, Size; Asc/Desc)
+  - Browse drives/folders, Upload, Download (file OR folder as ZIP), Mkdir, Rename, Copy, Move, Delete
+  - Cached JPEG Image Thumbnails + Live Text/Code Preview + HTTP 206 Range Media Streaming
 """
 
+import io
 import mimetypes
 import os
 import re
 import shutil
+import stat
 import string
 import sys
+import zipfile
 from pathlib import Path
+
+try:
+    from PIL import Image
+    HAS_PIL = True
+except Exception:
+    HAS_PIL = False
 
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".ogg"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".flac", ".aac", ".opus"}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
-TEXT_EXTS = {".txt", ".md", ".py", ".js", ".ts", ".html", ".css", ".json", ".xml", ".csv", ".log", ".bat", ".sh", ".kt", ".java", ".c", ".cpp", ".yml", ".yaml", ".ini"}
+TEXT_EXTS = {
+    ".txt", ".md", ".py", ".js", ".ts", ".html", ".css", ".json", ".xml", ".csv",
+    ".log", ".bat", ".sh", ".kt", ".java", ".c", ".cpp", ".yml", ".yaml", ".ini"
+}
+SYSTEM_HIDDEN_NAMES = {
+    "system volume information", "$recycle.bin", "desktop.ini", "thumbs.db",
+    "hiberfil.sys", "pagefile.sys", "swapfile.sys", "recovery", "msocache", "config.msi"
+}
 
 
 def format_size(n: int) -> str:
@@ -34,9 +51,19 @@ def sanitize_filename(name: str) -> str:
     return name or "uploaded_file"
 
 
+def is_hidden_item(name: str, st) -> bool:
+    low = name.lower()
+    if name.startswith(".") or name.startswith("$") or low in SYSTEM_HIDDEN_NAMES:
+        return True
+    attrs = getattr(st, "st_file_attributes", 0)
+    if attrs & (getattr(stat, "FILE_ATTRIBUTE_HIDDEN", 0x2) | getattr(stat, "FILE_ATTRIBUTE_SYSTEM", 0x4)):
+        return True
+    return False
+
+
 def get_windows_drives() -> list[dict]:
     if sys.platform != "win32":
-        return [{"name": "/", "path": "/", "is_dir": True, "size": 0, "size_str": "", "kind": "drive"}]
+        return [{"name": "/", "path": "/", "is_dir": True, "size": 0, "size_str": "", "kind": "drive", "mtime": 0}]
     drives = []
     for letter in string.ascii_uppercase:
         root = f"{letter}:\\"
@@ -48,6 +75,7 @@ def get_windows_drives() -> list[dict]:
                 "size": 0,
                 "size_str": "",
                 "kind": "drive",
+                "mtime": 0,
             })
     return drives
 
@@ -75,6 +103,7 @@ class SyncoraFileManager:
         self.custom_root: Path = self.home_dir
         self.received_dir: Path = (base_dir / "Syncora_Received").resolve()
         self.received_dir.mkdir(parents=True, exist_ok=True)
+        self._thumb_cache: dict[tuple[str, int], bytes] = {}
 
     def get_settings(self) -> dict:
         return {
@@ -118,11 +147,17 @@ class SyncoraFileManager:
         except ValueError:
             raise PermissionError("Access denied: path is outside the shared PC folder.")
 
-    def list_directory(self, req_path: str = "") -> dict:
+    def list_directory(
+        self,
+        req_path: str = "",
+        show_hidden: bool = False,
+        sort_by: str = "name",
+        sort_order: str = "asc",
+    ) -> dict:
         if not self.enabled:
             return {"enabled": False, "error": "PC File Access is OFF. Enable it on Syncora PC Dashboard.", "items": []}
         if self.scope == "all_drives" and not req_path:
-            return {"enabled": True, "path": "", "parent": None, "items": get_windows_drives()}
+            return {"enabled": True, "path": "", "parent": None, "items": get_windows_drives(), "sig": "drives"}
 
         target = self.resolve_safe_path(req_path)
         if not target.exists() or not target.is_dir():
@@ -134,6 +169,8 @@ class SyncoraFileManager:
                 for entry in it:
                     try:
                         st = entry.stat(follow_symlinks=False)
+                        if not show_hidden and is_hidden_item(entry.name, st):
+                            continue
                         is_dir = entry.is_dir(follow_symlinks=False)
                         p = Path(entry.path)
                         items.append({
@@ -150,7 +187,21 @@ class SyncoraFileManager:
         except PermissionError:
             raise PermissionError(f"Permission denied reading: {target}")
 
-        items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
+        reverse = (sort_order == "desc")
+        dirs = [x for x in items if x["is_dir"]]
+        files = [x for x in items if not x["is_dir"]]
+
+        def _sort_key(x):
+            if sort_by == "date":
+                return (x["mtime"], x["name"].lower())
+            if sort_by == "size":
+                return (x["size"], x["name"].lower())
+            return x["name"].lower()
+
+        dirs.sort(key=_sort_key, reverse=reverse)
+        files.sort(key=_sort_key, reverse=reverse)
+        sorted_items = (dirs + files)[:600]
+
         parent = None
         if self.scope == "all_drives":
             parent = str(target.parent) if target.parent != target else ""
@@ -158,7 +209,8 @@ class SyncoraFileManager:
             if target != self.get_root_path():
                 parent = str(target.parent)
 
-        return {"enabled": True, "path": str(target), "parent": parent, "items": items[:500]}
+        sig = f"{len(sorted_items)}:{sum(x['mtime'] for x in sorted_items)}:{sum(x['size'] for x in sorted_items)}"
+        return {"enabled": True, "path": str(target), "parent": parent, "items": sorted_items, "sig": sig}
 
     def make_dir(self, req_path: str, folder_name: str) -> str:
         if not self.enabled:
@@ -186,7 +238,6 @@ class SyncoraFileManager:
         target = self.resolve_safe_path(req_path)
         if not target.exists():
             raise FileNotFoundError("File or folder not found.")
-        # Prevent deleting drive root or home root
         if target.parent == target or target == self.home_dir:
             raise PermissionError("Cannot delete root directory.")
         if target.is_dir():
@@ -208,6 +259,75 @@ class SyncoraFileManager:
         self.resolve_safe_path(str(dst))
         shutil.move(str(src), str(dst))
         return str(dst)
+
+    def copy_item(self, src_path: str, dest_dir_path: str) -> str:
+        if not self.enabled:
+            raise PermissionError("PC File Access is OFF.")
+        src = self.resolve_safe_path(src_path)
+        dest_dir = self.resolve_safe_path(dest_dir_path)
+        if not src.exists():
+            raise FileNotFoundError("Source not found.")
+        if not dest_dir.exists() or not dest_dir.is_dir():
+            raise FileNotFoundError("Destination folder not found.")
+        dst = (dest_dir / src.name).resolve()
+        if dst.exists():
+            stem = src.stem if src.is_file() else src.name
+            suf = src.suffix if src.is_file() else ""
+            i = 1
+            while (dest_dir / f"{stem}_copy{i if i > 1 else ''}{suf}").exists():
+                i += 1
+            dst = (dest_dir / f"{stem}_copy{i if i > 1 else ''}{suf}").resolve()
+        self.resolve_safe_path(str(dst))
+        if src.is_dir():
+            shutil.copytree(str(src), str(dst))
+        else:
+            shutil.copy2(str(src), str(dst))
+        return str(dst)
+
+    def make_folder_zip_bytes(self, req_path: str, max_bytes: int = 150_000_000) -> tuple[str, bytes]:
+        if not self.enabled:
+            raise PermissionError("PC File Access is OFF.")
+        target = self.resolve_safe_path(req_path)
+        if not target.exists() or not target.is_dir():
+            raise FileNotFoundError("Folder not found.")
+        buf = io.BytesIO()
+        total = 0
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for root, _, files in os.walk(target):
+                for fn in files:
+                    fp = Path(root) / fn
+                    try:
+                        sz = fp.stat().st_size
+                        if total + sz > max_bytes:
+                            continue
+                        total += sz
+                        zf.write(fp, fp.relative_to(target))
+                    except (PermissionError, OSError):
+                        continue
+        return f"{target.name or 'folder'}.zip", buf.getvalue()
+
+    def make_image_thumbnail(self, req_path: str, max_size: int = 160) -> bytes | None:
+        if not self.enabled or not HAS_PIL:
+            return None
+        fp = self.resolve_safe_path(req_path)
+        if not fp.exists() or not fp.is_file() or fp.suffix.lower() not in IMAGE_EXTS:
+            return None
+        key = (str(fp), int(fp.stat().st_mtime))
+        if key in self._thumb_cache:
+            return self._thumb_cache[key]
+        try:
+            with Image.open(fp) as im:
+                im = im.convert("RGB")
+                im.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+                out = io.BytesIO()
+                im.save(out, format="JPEG", quality=72)
+                data = out.getvalue()
+                if len(self._thumb_cache) > 300:
+                    self._thumb_cache.clear()
+                self._thumb_cache[key] = data
+                return data
+        except Exception:
+            return None
 
     def read_text_preview(self, req_path: str, max_bytes: int = 200_000) -> dict:
         if not self.enabled:

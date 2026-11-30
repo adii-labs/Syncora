@@ -3,15 +3,21 @@ package com.syncora.app
 import android.Manifest
 import android.animation.ObjectAnimator
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputFilter
@@ -20,13 +26,17 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -37,8 +47,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.journeyapps.barcodescanner.BarcodeCallback
+import com.journeyapps.barcodescanner.BarcodeResult
+import com.journeyapps.barcodescanner.DecoratedBarcodeView
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -49,35 +63,75 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Syncora v1.0.0 — iOS-Style Soft Dark Native Android Companion
- * Supports 3 pairing modes:
- *   1. Auto-Scan LAN PCs (UDP 8767) -> Telegram-style 6-digit OTP boxes (red + shake on wrong)
- *   2. Manual IP Connect -> PC Dashboard Connect / Cancel approval
- *   3. QR Code Scan -> PC Dashboard Connect / Cancel approval
+ * Syncora v1.0.0 — Native Android Companion
+ * - Big Brand Header + Manual IP (top, 10.x.x.x) + Inline Portrait Square QR Scanner (center) + Nearby PCs (bottom)
+ * - OTP Dialog polls PC status so PC Dismiss immediately closes dialog with Connection Failed
+ * - Smart Android Back Button (SyncoraHandleBack -> moveTaskToBack without disconnecting)
+ * - Landscape Immersive Fullscreen, WebView File Upload & DownloadManager, MediaProjection Screen Share, Share-to-Syncora
  */
 class MainActivity : AppCompatActivity() {
 
     private var webView: WebView? = null
     private val ioExecutor = Executors.newCachedThreadPool()
     private val activePolling = AtomicBoolean(false)
+    private val otpPolling = AtomicBoolean(false)
+
     private var pcListContainer: LinearLayout? = null
     private var scanStatusView: TextView? = null
     private var pendingDialog: AlertDialog? = null
 
-    data class DiscoveredPC(val name: String, val ip: String, val port: Int)
+    private var qrFrame: FrameLayout? = null
+    private var inlineScanner: DecoratedBarcodeView? = null
+    private var qrPlaceholder: LinearLayout? = null
+    private var qrCameraActive = false
 
-    private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
-        val contents = result.contents ?: return@registerForActivityResult
-        handleQrResult(contents.trim())
-    }
+    private var currentPcBaseUrl: String = ""
+    private var currentPcToken: String = ""
+    private var screenCapture: PhoneScreenCapture? = null
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+
+    data class DiscoveredPC(val name: String, val ip: String, val port: Int)
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) {
-            Toast.makeText(this, "Permission required — open Settings to enable", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Permission required — open App Settings to enable", Toast.LENGTH_SHORT).show()
+        } else if (qrFrame != null && !qrCameraActive) {
+            startInlineQrScanner()
+        }
+    }
+
+    private val filePickerLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val cb = fileChooserCallback
+        fileChooserCallback = null
+        if (cb == null) return@registerForActivityResult
+        if (res.resultCode != Activity.RESULT_OK || res.data == null) {
+            cb.onReceiveValue(null)
+            return@registerForActivityResult
+        }
+        val data = res.data!!
+        val uris = mutableListOf<Uri>()
+        data.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
+        } ?: data.data?.let { uris.add(it) }
+        cb.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
+
+    private val screenCaptureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK && res.data != null && currentPcBaseUrl.isNotBlank()) {
+            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val proj = mpm.getMediaProjection(res.resultCode, res.data!!)
+            if (proj != null) {
+                screenCapture?.stop()
+                screenCapture = PhoneScreenCapture(proj, currentPcBaseUrl, currentPcToken).apply { start(12) }
+                Toast.makeText(this, "Phone Screen Share LIVE on PC", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(this, "Screen Share permission cancelled", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -122,8 +176,27 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setScreenShare(enabled: Boolean) {
             runOnUiThread {
-                if (enabled && SyncoraAccessibilityService.instance == null) {
-                    Toast.makeText(this@MainActivity, "Enable Syncora Accessibility for remote touch", Toast.LENGTH_SHORT).show()
+                if (enabled) {
+                    val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                    screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+                } else {
+                    screenCapture?.stop()
+                    screenCapture = null
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setFullscreenMode(landscape: Boolean) {
+            runOnUiThread {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (landscape) {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    controller.show(WindowInsetsCompat.Type.systemBars())
                 }
             }
         }
@@ -131,6 +204,9 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun disconnectToLauncher() {
             runOnUiThread {
+                screenCapture?.stop(); screenCapture = null
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
                 webView?.destroy()
                 webView = null
                 showDarkLauncher()
@@ -147,26 +223,77 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView != null) {
-                    webView?.destroy()
-                    webView = null
-                    showDarkLauncher()
+                val wv = webView
+                if (wv != null) {
+                    wv.evaluateJavascript("window.SyncoraHandleBack ? window.SyncoraHandleBack() : false") { res ->
+                        if (res != "true") {
+                            // Minimize app cleanly WITHOUT disconnecting PC session!
+                            moveTaskToBack(true)
+                        }
+                    }
+                } else if (qrCameraActive) {
+                    stopInlineQrScanner()
                 } else {
-                    finish()
+                    moveTaskToBack(true)
                 }
             }
         })
 
-        val deepUrl = intent?.dataString
+        handleIncomingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(inIntent: Intent?) {
+        val action = inIntent?.action
+        if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
+            val uris = extractSharedUris(inIntent)
+            if (uris.isNotEmpty()) {
+                if (webView == null) showDarkLauncher()
+                showShareUploadPicker(uris)
+                return
+            }
+        }
+        val deepUrl = inIntent?.dataString
         if (!deepUrl.isNullOrBlank() && deepUrl.startsWith("http")) {
             handleQrResult(deepUrl)
-        } else {
+        } else if (webView == null) {
             showDarkLauncher()
         }
     }
 
+    private fun extractSharedUris(inIntent: Intent): List<Uri> {
+        val out = mutableListOf<Uri>()
+        if (inIntent.action == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            val u = inIntent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            if (u != null) out.add(u)
+        } else if (inIntent.action == Intent.ACTION_SEND_MULTIPLE) {
+            @Suppress("DEPRECATION")
+            val list = inIntent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            if (list != null) out.addAll(list)
+        }
+        return out
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (qrCameraActive) inlineScanner?.resume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        inlineScanner?.pause()
+    }
+
     override fun onDestroy() {
         activePolling.set(false)
+        otpPolling.set(false)
+        screenCapture?.stop()
         pendingDialog?.dismiss()
         super.onDestroy()
     }
@@ -174,11 +301,8 @@ class MainActivity : AppCompatActivity() {
     private fun startBridgeService() {
         val svcIntent = Intent(this, SyncoraBridgeService::class.java)
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(svcIntent)
-            } else {
-                startService(svcIntent)
-            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svcIntent)
+            else startService(svcIntent)
         } catch (_: Exception) {}
     }
 
@@ -189,162 +313,108 @@ class MainActivity : AppCompatActivity() {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(radiusDp).toFloat()
             setColor(Color.parseColor(colorHex))
-            if (strokeHex != null) {
-                setStroke(dp(strokeDp), Color.parseColor(strokeHex))
-            }
+            if (strokeHex != null) setStroke(dp(strokeDp), Color.parseColor(strokeHex))
         }
     }
 
-    private fun ensurePermissionOrSettings(permission: String, prefKey: String) {
-        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
-            return
-        }
+    private fun ensurePermissionOrSettings(permission: String, prefKey: String): Boolean {
+        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) return true
         val prefs = getSharedPreferences("syncora", MODE_PRIVATE)
         val askedBefore = prefs.getBoolean(prefKey, false)
         if (askedBefore && !shouldShowRequestPermissionRationale(permission)) {
             Toast.makeText(this, "Please enable permission in App Settings", Toast.LENGTH_LONG).show()
-            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.parse("package:$packageName")
-            }
-            startActivity(intent)
+            })
         } else {
             prefs.edit().putBoolean(prefKey, true).apply()
             permissionLauncher.launch(permission)
         }
+        return false
     }
 
+    // ---------------- LAUNCHER UI (Big Header -> Manual IP Top -> Inline Square QR Center -> Nearby PCs Bottom) ----------------
     private fun showDarkLauncher() {
         activePolling.set(false)
+        otpPolling.set(false)
+        stopInlineQrScanner()
+
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#090c14"))
             isFillViewport = true
         }
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(36), dp(22), dp(28))
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(34), dp(20), dp(28))
             setBackgroundColor(Color.parseColor("#090c14"))
         }
 
-        // Header with App Icon + Title
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(24))
+        // 1. BIG BRAND HEADER
+        val brandBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, 0, 0, dp(22))
         }
-        val logoView = ImageView(this).apply {
+        brandBox.addView(ImageView(this).apply {
             setImageResource(R.mipmap.ic_launcher)
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
-                marginEnd = dp(14)
-            }
-        }
-        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titleCol.addView(TextView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(74), dp(74)).apply { bottomMargin = dp(10) }
+        })
+        brandBox.addView(TextView(this).apply {
             text = "Syncora"
-            textSize = 26f
+            textSize = 30f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#f8fafc"))
+            gravity = Gravity.CENTER
         })
-        titleCol.addView(TextView(this).apply {
-            text = "Connect to your PC"
+        brandBox.addView(TextView(this).apply {
+            text = "Wireless Phone ↔ PC Companion"
             textSize = 13f
             setTextColor(Color.parseColor("#8b98b2"))
+            gravity = Gravity.CENTER
         })
-        header.addView(logoView)
-        header.addView(titleCol)
-        root.addView(header)
+        root.addView(brandBox)
 
-        // Card 1: Auto-Scan LAN PCs
-        val scanCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedBg("#131926", 20)
-            setPadding(dp(18), dp(16), dp(18), dp(16))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(16) }
-        }
-
-        val scanHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val scanTitle = TextView(this).apply {
-            text = "Nearby PCs"
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#f1f5f9"))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val rescanBtn = TextView(this).apply {
-            text = "Scan"
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#38bdf8"))
-            background = roundedBg("#1c283d", 12)
-            setPadding(dp(14), dp(6), dp(14), dp(6))
-            setOnClickListener { scanLanPcs() }
-        }
-        scanHeader.addView(scanTitle)
-        scanHeader.addView(rescanBtn)
-        scanCard.addView(scanHeader)
-
-        scanStatusView = TextView(this).apply {
-            text = "Scanning local Wi-Fi..."
-            textSize = 12f
-            setTextColor(Color.parseColor("#64748b"))
-            setPadding(0, dp(8), 0, dp(8))
-        }
-        scanCard.addView(scanStatusView)
-
-        pcListContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        scanCard.addView(pcListContainer)
-        root.addView(scanCard)
-
-        // Card 2: Manual IP Connect
+        // 2. TOP CARD: MANUAL IP (10.x.x.x placeholder)
         val ipCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundedBg("#131926", 20)
-            setPadding(dp(18), dp(16), dp(18), dp(16))
+            setPadding(dp(16), dp(16), dp(16), dp(16))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(16) }
         }
         ipCard.addView(TextView(this).apply {
-            text = "Manual IP"
-            textSize = 15f
+            text = "Connect by IP"
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#f1f5f9"))
             setPadding(0, 0, 0, dp(10))
         })
 
         val prefs = getSharedPreferences("syncora", MODE_PRIVATE)
+        val ipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val ipInput = EditText(this).apply {
-            hint = "192.168.1.10"
+            hint = "10.x.x.x"
             setText(prefs.getString("last_pc_ip", ""))
             setTextColor(Color.parseColor("#f8fafc"))
             setHintTextColor(Color.parseColor("#54627a"))
-            background = roundedBg("#0c101a", 14, "#1e293b", 1)
+            background = roundedBg("#0c101a", 13, "#1e293b", 1)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             isSingleLine = true
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(12) }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(10)
+            }
         }
-        ipCard.addView(ipInput)
-
         val connectBtn = Button(this).apply {
             text = "Connect"
             isAllCaps = false
-            textSize = 15f
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = roundedBg("#0ea5e9", 14)
-            setPadding(0, dp(12), 0, dp(12))
+            background = roundedBg("#0ea5e9", 13)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
             setOnClickListener {
                 val raw = ipInput.text.toString().trim()
                 if (raw.isEmpty()) {
@@ -352,50 +422,104 @@ class MainActivity : AppCompatActivity() {
                     return@setOnClickListener
                 }
                 prefs.edit().putString("last_pc_ip", raw).apply()
-                val baseUrl = normalizeBaseUrl(raw)
-                startApprovalPairing(baseUrl, "ip")
+                startApprovalPairing(normalizeBaseUrl(raw), "ip")
             }
         }
-        ipCard.addView(connectBtn)
+        ipRow.addView(ipInput)
+        ipRow.addView(connectBtn)
+        ipCard.addView(ipRow)
         root.addView(ipCard)
 
-        // Card 3: QR Code Scan + Storage Access
-        val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        // 3. CENTER: INLINE SQUARE QR SCANNER BOX (Camera OFF until tapped, stays Portrait Y-axis!)
+        val qrWrap = FrameLayout(this).apply {
+            background = roundedBg("#101726", 24, "#253552", 2)
+            layoutParams = LinearLayout.LayoutParams(dp(226), dp(226)).apply {
+                bottomMargin = dp(18)
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            clipToOutline = true
+        }
+        qrFrame = qrWrap
+
+        val ph = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setOnClickListener {
+                if (ensurePermissionOrSettings(Manifest.permission.CAMERA, "camera_asked")) {
+                    startInlineQrScanner()
+                }
+            }
+        }
+        ph.addView(TextView(this).apply {
+            text = "[  QR  ]"
+            textSize = 26f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#38bdf8"))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(8))
+        })
+        ph.addView(TextView(this).apply {
+            text = "Scan QR"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#f1f5f9"))
+            gravity = Gravity.CENTER
+        })
+        ph.addView(TextView(this).apply {
+            text = "Tap to open camera"
+            textSize = 12f
+            setTextColor(Color.parseColor("#7e8fa8"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3), 0, 0)
+        })
+        qrPlaceholder = ph
+        qrWrap.addView(ph)
+        root.addView(qrWrap)
+
+        // 4. BOTTOM CARD: NEARBY PCs (Auto-Scan LAN)
+        val scanCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg("#131926", 20)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(14) }
+            )
         }
-        val qrBtn = Button(this).apply {
-            text = "Scan QR Code"
-            isAllCaps = false
+        val scanHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        scanHeader.addView(TextView(this).apply {
+            text = "Nearby PCs"
             textSize = 14f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#f8fafc"))
-            background = roundedBg("#1c2436", 16)
-            setPadding(dp(12), dp(14), dp(12), dp(14))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8)
-            }
-            setOnClickListener { launchQrScanner() }
-        }
-        val storageBtn = Button(this).apply {
-            text = "Phone Storage"
-            isAllCaps = false
-            textSize = 14f
+            setTextColor(Color.parseColor("#f1f5f9"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        scanHeader.addView(TextView(this).apply {
+            text = "Scan"
+            textSize = 12f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#38bdf8"))
-            background = roundedBg("#131d2e", 16)
-            setPadding(dp(12), dp(14), dp(12), dp(14))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(8)
-            }
-            setOnClickListener { requestAllFilesAccess() }
+            background = roundedBg("#1c283d", 10)
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            setOnClickListener { scanLanPcs() }
+        })
+        scanCard.addView(scanHeader)
+
+        scanStatusView = TextView(this).apply {
+            text = "Scanning local Wi-Fi..."
+            textSize = 12f
+            setTextColor(Color.parseColor("#64748b"))
+            setPadding(0, dp(6), 0, dp(6))
         }
-        actionRow.addView(qrBtn)
-        actionRow.addView(storageBtn)
-        root.addView(actionRow)
+        scanCard.addView(scanStatusView)
+
+        pcListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scanCard.addView(pcListContainer)
+        root.addView(scanCard)
 
         scroll.addView(root)
         setContentView(scroll)
@@ -403,11 +527,43 @@ class MainActivity : AppCompatActivity() {
         scanLanPcs()
     }
 
+    private fun startInlineQrScanner() {
+        val frame = qrFrame ?: return
+        stopInlineQrScanner()
+        qrPlaceholder?.visibility = View.GONE
+        val bv = DecoratedBarcodeView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            statusView?.visibility = View.GONE
+            setOnClickListener { stopInlineQrScanner() }
+        }
+        inlineScanner = bv
+        frame.addView(bv)
+        qrCameraActive = true
+        bv.decodeSingle(object : BarcodeCallback {
+            override fun barcodeResult(result: BarcodeResult?) {
+                val txt = result?.text?.trim() ?: return
+                runOnUiThread {
+                    stopInlineQrScanner()
+                    handleQrResult(txt)
+                }
+            }
+        })
+        bv.resume()
+    }
+
+    private fun stopInlineQrScanner() {
+        qrCameraActive = false
+        inlineScanner?.let { bv ->
+            try { bv.pause() } catch (_: Exception) {}
+            qrFrame?.removeView(bv)
+        }
+        inlineScanner = null
+        qrPlaceholder?.visibility = View.VISIBLE
+    }
+
     private fun normalizeBaseUrl(raw: String): String {
         var s = raw.trim().removeSuffix("/")
-        if (!s.startsWith("http://") && !s.startsWith("https://")) {
-            s = "http://$s"
-        }
+        if (!s.startsWith("http://") && !s.startsWith("https://")) s = "http://$s"
         return try {
             val u = URL(s)
             val port = if (u.port > 0) u.port else 8765
@@ -417,38 +573,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun launchQrScanner() {
-        val options = ScanOptions().apply {
-            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("Scan Syncora PC QR Code")
-            setBeepEnabled(false)
-            setOrientationLocked(true)
-        }
-        qrLauncher.launch(options)
-    }
-
     private fun handleQrResult(contents: String) {
         if (!contents.startsWith("http://") && !contents.startsWith("https://")) {
             showConnectionFailed("Invalid Syncora QR code")
             return
         }
-        val baseUrl = normalizeBaseUrl(contents)
-        startApprovalPairing(baseUrl, "qr")
+        startApprovalPairing(normalizeBaseUrl(contents), "qr")
     }
 
-    // ---------------- Mode 1: Auto-Scan UDP Discovery ----------------
+    // ---------------- AUTO-SCAN UDP DISCOVERY ----------------
     private fun scanLanPcs() {
         scanStatusView?.text = "Scanning local Wi-Fi..."
         pcListContainer?.removeAllViews()
-
         ioExecutor.execute {
             val found = linkedMapOf<String, DiscoveredPC>()
             var socket: DatagramSocket? = null
             try {
-                socket = DatagramSocket().apply {
-                    broadcast = true
-                    soTimeout = 1600
-                }
+                socket = DatagramSocket().apply { broadcast = true; soTimeout = 1600 }
                 val payload = "SYNCORA_DISCOVER".toByteArray(Charsets.UTF_8)
                 val targets = mutableSetOf<InetAddress>()
                 try { targets.add(InetAddress.getByName("255.255.255.255")) } catch (_: Exception) {}
@@ -457,56 +598,43 @@ class MainActivity : AppCompatActivity() {
                     while (ifaces.hasMoreElements()) {
                         val iface = ifaces.nextElement()
                         if (!iface.isUp || iface.isLoopback) continue
-                        for (addr in iface.interfaceAddresses) {
-                            addr.broadcast?.let { targets.add(it) }
-                        }
+                        for (addr in iface.interfaceAddresses) addr.broadcast?.let { targets.add(it) }
                     }
                 } catch (_: Exception) {}
-
                 for (target in targets) {
-                    try {
-                        socket.send(DatagramPacket(payload, payload.size, target, 8767))
-                    } catch (_: Exception) {}
+                    try { socket.send(DatagramPacket(payload, payload.size, target, 8767)) } catch (_: Exception) {}
                 }
-
                 val buf = ByteArray(1024)
                 val endAt = System.currentTimeMillis() + 1800L
                 while (System.currentTimeMillis() < endAt) {
                     try {
                         val pkt = DatagramPacket(buf, buf.size)
                         socket.receive(pkt)
-                        val text = String(pkt.data, 0, pkt.length, Charsets.UTF_8)
-                        val obj = JSONObject(text)
+                        val obj = JSONObject(String(pkt.data, 0, pkt.length, Charsets.UTF_8))
                         if (obj.optString("app") == "Syncora") {
                             val ip = obj.optString("ip", pkt.address.hostAddress ?: "")
                             val port = obj.optInt("port", 8765)
                             val name = obj.optString("name", "Syncora PC")
-                            if (ip.isNotBlank()) {
-                                found["$ip:$port"] = DiscoveredPC(name, ip, port)
-                            }
+                            if (ip.isNotBlank()) found["$ip:$port"] = DiscoveredPC(name, ip, port)
                         }
-                    } catch (_: Exception) {
-                        break
-                    }
+                    } catch (_: Exception) { break }
                 }
             } catch (_: Exception) {
-            } finally {
-                try { socket?.close() } catch (_: Exception) {}
-            }
+            } finally { try { socket?.close() } catch (_: Exception) {} }
 
             runOnUiThread {
                 val list = found.values.toList()
                 pcListContainer?.removeAllViews()
                 if (list.isEmpty()) {
-                    scanStatusView?.text = "No PC found on Wi-Fi — start Syncora on PC or enter IP below"
+                    scanStatusView?.text = "No PC found on Wi-Fi"
                 } else {
-                    scanStatusView?.text = "Tap your PC to pair with 6-digit code"
+                    scanStatusView?.text = "Tap a PC to pair with 6-digit code"
                     for (pc in list) {
                         val row = LinearLayout(this).apply {
                             orientation = LinearLayout.HORIZONTAL
                             gravity = Gravity.CENTER_VERTICAL
-                            background = roundedBg("#1a2336", 14)
-                            setPadding(dp(14), dp(12), dp(14), dp(12))
+                            background = roundedBg("#1a2336", 13)
+                            setPadding(dp(14), dp(11), dp(14), dp(11))
                             layoutParams = LinearLayout.LayoutParams(
                                 LinearLayout.LayoutParams.MATCH_PARENT,
                                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -518,26 +646,19 @@ class MainActivity : AppCompatActivity() {
                             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                         }
                         col.addView(TextView(this).apply {
-                            text = pc.name
-                            textSize = 15f
-                            setTypeface(null, Typeface.BOLD)
+                            text = pc.name; textSize = 14f; setTypeface(null, Typeface.BOLD)
                             setTextColor(Color.parseColor("#f8fafc"))
                         })
                         col.addView(TextView(this).apply {
-                            text = "${pc.ip}:${pc.port}"
-                            textSize = 12f
-                            setTextColor(Color.parseColor("#7e8fa8"))
+                            text = pc.ip; textSize = 12f; setTextColor(Color.parseColor("#7e8fa8"))
                         })
-                        val badge = TextView(this).apply {
-                            text = "Pair"
-                            textSize = 12f
-                            setTypeface(null, Typeface.BOLD)
-                            setTextColor(Color.parseColor("#38bdf8"))
-                            background = roundedBg("#11283d", 10)
-                            setPadding(dp(12), dp(6), dp(12), dp(6))
-                        }
                         row.addView(col)
-                        row.addView(badge)
+                        row.addView(TextView(this).apply {
+                            text = "Pair"; textSize = 12f; setTypeface(null, Typeface.BOLD)
+                            setTextColor(Color.parseColor("#38bdf8"))
+                            background = roundedBg("#11283d", 9)
+                            setPadding(dp(12), dp(5), dp(12), dp(5))
+                        })
                         pcListContainer?.addView(row)
                     }
                 }
@@ -545,21 +666,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---------------- Mode 1b: Telegram-Style 6-Digit OTP Dialog ----------------
+    // ---------------- TELEGRAM-STYLE 6-DIGIT OTP DIALOG (WITH LIVE PC DISMISS DETECTION) ----------------
     private fun startOtpPairing(pc: DiscoveredPC) {
         val baseUrl = "http://${pc.ip}:${pc.port}"
         ioExecutor.execute {
-            val req = JSONObject()
-                .put("method", "scan")
-                .put("device_name", "${Build.MANUFACTURER} ${Build.MODEL}")
+            val req = JSONObject().put("method", "scan").put("device_name", "${Build.MANUFACTURER} ${Build.MODEL}")
             val res = httpPostJson("$baseUrl/api/pair/request", req.toString())
             runOnUiThread {
                 val reqId = res?.optString("req_id", "") ?: ""
-                if (reqId.isBlank()) {
-                    showConnectionFailed("Could not reach ${pc.name}")
-                } else {
-                    showTelegramOtpDialog(baseUrl, pc.name, reqId)
-                }
+                if (reqId.isBlank()) showConnectionFailed("Could not reach ${pc.name}")
+                else showTelegramOtpDialog(baseUrl, pc.name, reqId)
             }
         }
     }
@@ -571,45 +687,54 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(20), dp(22), dp(20), dp(18))
             setBackgroundColor(Color.parseColor("#131926"))
         }
-
         container.addView(TextView(this).apply {
-            text = "Enter 6-Digit Code"
-            textSize = 18f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#f8fafc"))
-            gravity = Gravity.CENTER
+            text = "Enter 6-Digit Code"; textSize = 18f; setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#f8fafc")); gravity = Gravity.CENTER
         })
-        val sub = TextView(this).apply {
-            text = "Check the code shown on $pcName"
-            textSize = 13f
-            setTextColor(Color.parseColor("#8b98b2"))
-            gravity = Gravity.CENTER
+        container.addView(TextView(this).apply {
+            text = "Check the code shown on $pcName"; textSize = 13f
+            setTextColor(Color.parseColor("#8b98b2")); gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, dp(18))
-        }
-        container.addView(sub)
+        })
 
-        val boxRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
+        val boxRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         val boxes = ArrayList<EditText>(6)
         val errText = TextView(this).apply {
-            text = ""
-            textSize = 12f
-            setTextColor(Color.parseColor("#f87171"))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, 0)
+            text = ""; textSize = 12f; setTextColor(Color.parseColor("#f87171"))
+            gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0)
         }
 
         val dialog = AlertDialog.Builder(this)
             .setView(container)
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancel") { _, _ -> otpPolling.set(false) }
+            .setOnDismissListener { otpPolling.set(false) }
             .create()
 
-        fun setBoxBorders(strokeColor: String) {
-            for (b in boxes) {
-                b.background = roundedBg("#0c101a", 12, strokeColor, 2)
+        // Poll PC status while OTP dialog is open -> if PC clicks Dismiss, close & show Connection Failed!
+        otpPolling.set(true)
+        ioExecutor.execute {
+            while (otpPolling.get()) {
+                try { Thread.sleep(700) } catch (_: Exception) { break }
+                val st = httpGetJson("$baseUrl/api/pair/status?req_id=$reqId")
+                val status = st?.optString("status", "") ?: ""
+                if (status == "rejected" || status == "not_found") {
+                    otpPolling.set(false)
+                    runOnUiThread {
+                        if (dialog.isShowing) {
+                            dialog.dismiss()
+                            showConnectionFailed("Connection cancelled on PC")
+                        }
+                    }
+                    break
+                } else if (status == "approved") {
+                    otpPolling.set(false)
+                    break
+                }
             }
+        }
+
+        fun setBoxBorders(strokeColor: String) {
+            for (b in boxes) b.background = roundedBg("#0c101a", 12, strokeColor, 2)
         }
 
         fun submitIfComplete() {
@@ -620,20 +745,15 @@ class MainActivity : AppCompatActivity() {
                 val res = httpPostJson("$baseUrl/api/pair/verify-otp", payload)
                 runOnUiThread {
                     if (res != null && res.optBoolean("ok", false)) {
+                        otpPolling.set(false)
                         val token = res.optString("token", "")
                         dialog.dismiss()
-                        openCompanionWebView("$baseUrl/?token=$token")
+                        openCompanionWebView(baseUrl, token)
                     } else {
-                        // Wrong OTP: turn red + shake animation + clear
                         setBoxBorders("#ef4444")
                         errText.text = "Incorrect code — try again"
-                        ObjectAnimator.ofFloat(
-                            boxRow, "translationX",
-                            0f, -22f, 22f, -16f, 16f, -8f, 8f, 0f
-                        ).apply {
-                            duration = 420
-                            start()
-                        }
+                        ObjectAnimator.ofFloat(boxRow, "translationX", 0f, -22f, 22f, -16f, 16f, -8f, 8f, 0f)
+                            .apply { duration = 420; start() }
                         boxRow.postDelayed({
                             for (b in boxes) b.setText("")
                             setBoxBorders("#2a3750")
@@ -647,23 +767,19 @@ class MainActivity : AppCompatActivity() {
         for (i in 0 until 6) {
             val et = EditText(this).apply {
                 inputType = InputType.TYPE_CLASS_NUMBER
-                gravity = Gravity.CENTER
-                textSize = 20f
-                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER; textSize = 20f; setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.parseColor("#f8fafc"))
                 background = roundedBg("#0c101a", 12, "#2a3750", 2)
                 filters = arrayOf(InputFilter.LengthFilter(1))
                 layoutParams = LinearLayout.LayoutParams(dp(42), dp(52)).apply {
-                    marginStart = dp(4)
-                    marginEnd = dp(4)
+                    marginStart = dp(4); marginEnd = dp(4)
                 }
             }
             et.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: Editable?) {
-                    val str = s?.toString() ?: ""
-                    if (str.length == 1) {
+                    if ((s?.length ?: 0) == 1) {
                         et.background = roundedBg("#0c101a", 12, "#38bdf8", 2)
                         if (i < 5) boxes[i + 1].requestFocus() else submitIfComplete()
                     }
@@ -671,28 +787,23 @@ class MainActivity : AppCompatActivity() {
             })
             et.setOnKeyListener { _, keyCode, event ->
                 if (keyCode == KeyEvent.KEYCODE_DEL && event.action == KeyEvent.ACTION_DOWN && et.text.isEmpty() && i > 0) {
-                    boxes[i - 1].requestFocus()
-                    boxes[i - 1].setText("")
-                    true
+                    boxes[i - 1].requestFocus(); boxes[i - 1].setText(""); true
                 } else false
             }
-            boxes.add(et)
-            boxRow.addView(et)
+            boxes.add(et); boxRow.addView(et)
         }
-
-        container.addView(boxRow)
-        container.addView(errText)
+        container.addView(boxRow); container.addView(errText)
         dialog.show()
         boxes.firstOrNull()?.requestFocus()
     }
 
-    // ---------------- Mode 2 & 3: Manual IP / QR -> PC Connect / Cancel ----------------
+    // ---------------- MANUAL IP / QR APPROVAL ----------------
     private fun startApprovalPairing(baseUrl: String, method: String) {
         activePolling.set(true)
         pendingDialog?.dismiss()
         pendingDialog = AlertDialog.Builder(this)
             .setTitle("Waiting for PC")
-            .setMessage("Click Connect on your PC Dashboard to approve this connection...")
+            .setMessage("Click Connect on your PC Dashboard to approve...")
             .setCancelable(true)
             .setNegativeButton("Cancel") { _, _ -> activePolling.set(false) }
             .setOnCancelListener { activePolling.set(false) }
@@ -700,19 +811,13 @@ class MainActivity : AppCompatActivity() {
         pendingDialog?.show()
 
         ioExecutor.execute {
-            val req = JSONObject()
-                .put("method", method)
-                .put("device_name", "${Build.MANUFACTURER} ${Build.MODEL}")
+            val req = JSONObject().put("method", method).put("device_name", "${Build.MANUFACTURER} ${Build.MODEL}")
             val res = httpPostJson("$baseUrl/api/pair/request", req.toString())
             val reqId = res?.optString("req_id", "") ?: ""
             if (reqId.isBlank()) {
-                runOnUiThread {
-                    pendingDialog?.dismiss()
-                    showConnectionFailed("Could not reach PC at $baseUrl")
-                }
+                runOnUiThread { pendingDialog?.dismiss(); showConnectionFailed("Could not reach PC at $baseUrl") }
                 return@execute
             }
-
             val deadline = System.currentTimeMillis() + 45_000L
             while (activePolling.get() && System.currentTimeMillis() < deadline) {
                 try { Thread.sleep(700) } catch (_: Exception) { break }
@@ -721,28 +826,134 @@ class MainActivity : AppCompatActivity() {
                 if (status == "approved") {
                     val token = st?.optString("token", "") ?: ""
                     activePolling.set(false)
-                    runOnUiThread {
-                        pendingDialog?.dismiss()
-                        openCompanionWebView("$baseUrl/?token=$token")
-                    }
+                    runOnUiThread { pendingDialog?.dismiss(); openCompanionWebView(baseUrl, token) }
                     return@execute
                 } else if (status == "rejected" || status == "not_found") {
                     activePolling.set(false)
-                    runOnUiThread {
-                        pendingDialog?.dismiss()
-                        showConnectionFailed("Connection cancelled on PC")
-                    }
+                    runOnUiThread { pendingDialog?.dismiss(); showConnectionFailed("Connection cancelled on PC") }
                     return@execute
                 }
             }
-
             if (activePolling.getAndSet(false)) {
+                runOnUiThread { pendingDialog?.dismiss(); showConnectionFailed("Connection timed out") }
+            }
+        }
+    }
+
+    // ---------------- SHARE-TO-SYNCORA UPLOAD PICKER ----------------
+    private fun showShareUploadPicker(uris: List<Uri>) {
+        val prefs = getSharedPreferences("syncora", MODE_PRIVATE)
+        val baseUrl = currentPcBaseUrl.ifBlank { prefs.getString("last_pc_base_url", "") ?: "" }
+        val token = currentPcToken.ifBlank { prefs.getString("last_pc_token", "") ?: "" }
+        if (baseUrl.isBlank() || token.isBlank()) {
+            Toast.makeText(this, "Connect to your PC in Syncora first", Toast.LENGTH_LONG).show()
+            return
+        }
+        var browsePath = ""
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(10))
+            setBackgroundColor(Color.parseColor("#131926"))
+        }
+        val pathLbl = TextView(this).apply {
+            text = "PC Drives"; textSize = 13f; setTextColor(Color.parseColor("#38bdf8"))
+            setPadding(0, 0, 0, dp(10))
+        }
+        val folderList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val sc = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(240))
+            addView(folderList)
+        }
+        layout.addView(pathLbl); layout.addView(sc)
+
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Upload ${uris.size} file(s) to PC")
+            .setView(layout)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Upload Here") { _, _ ->
+                if (browsePath.isBlank()) {
+                    Toast.makeText(this, "Select a PC drive/folder first", Toast.LENGTH_SHORT).show()
+                } else {
+                    uploadSharedUris(baseUrl, token, browsePath, uris)
+                }
+            }
+            .create()
+
+        fun loadDir(p: String) {
+            ioExecutor.execute {
+                val enc = URLEncoder.encode(p, "UTF-8")
+                val encT = URLEncoder.encode(token, "UTF-8")
+                val data = httpGetJson("$baseUrl/api/files/list?path=$enc&token=$encT")
                 runOnUiThread {
-                    pendingDialog?.dismiss()
-                    showConnectionFailed("Connection timed out")
+                    if (data == null || !data.optBoolean("enabled", false)) {
+                        pathLbl.text = "Enable PC File Access on PC Dashboard"
+                        return@runOnUiThread
+                    }
+                    browsePath = data.optString("path", "")
+                    val parent = data.optString("parent", "")
+                    pathLbl.text = browsePath.ifBlank { "PC Drives" }
+                    folderList.removeAllViews()
+                    if (browsePath.isNotBlank()) {
+                        folderList.addView(TextView(this).apply {
+                            text = "‹ .. (Up)"; textSize = 14f; setTextColor(Color.parseColor("#94a3b8"))
+                            setPadding(dp(8), dp(10), dp(8), dp(10))
+                            setOnClickListener { loadDir(parent) }
+                        })
+                    }
+                    val arr = data.optJSONArray("items")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val it = arr.getJSONObject(i)
+                            if (!it.optBoolean("is_dir", false)) continue
+                            val nm = it.optString("name")
+                            val pt = it.optString("path")
+                            folderList.addView(TextView(this).apply {
+                                text = "📁  $nm"; textSize = 14f; setTextColor(Color.parseColor("#f8fafc"))
+                                setPadding(dp(8), dp(10), dp(8), dp(10))
+                                setOnClickListener { loadDir(pt) }
+                            })
+                        }
+                    }
                 }
             }
         }
+        dlg.show()
+        loadDir("")
+    }
+
+    private fun uploadSharedUris(baseUrl: String, token: String, destDir: String, uris: List<Uri>) {
+        Toast.makeText(this, "Uploading ${uris.size} file(s) to PC...", Toast.LENGTH_SHORT).show()
+        ioExecutor.execute {
+            var okCount = 0
+            for (u in uris) {
+                try {
+                    val name = queryFileName(u)
+                    val qPath = URLEncoder.encode(destDir, "UTF-8")
+                    val qName = URLEncoder.encode(name, "UTF-8")
+                    val qTok = URLEncoder.encode(token, "UTF-8")
+                    val conn = (URL("$baseUrl/api/files/upload?path=$qPath&filename=$qName&token=$qTok").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"; doOutput = true; connectTimeout = 8000; readTimeout = 30000
+                        setChunkedStreamingMode(16384)
+                    }
+                    contentResolver.openInputStream(u)?.use { ins ->
+                        conn.outputStream.use { outs -> ins.copyTo(outs, 16384) }
+                    }
+                    if (conn.responseCode in 200..299) okCount++
+                    conn.disconnect()
+                } catch (_: Exception) {}
+            }
+            runOnUiThread {
+                Toast.makeText(this, "Uploaded $okCount/${uris.size} file(s) to PC!", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun queryFileName(uri: Uri): String {
+        contentResolver.query(uri, null, null, null, null)?.use { c ->
+            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && c.moveToFirst()) return c.getString(idx) ?: "shared_file"
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "shared_file"
     }
 
     private fun showConnectionFailed(reason: String) {
@@ -756,10 +967,7 @@ class MainActivity : AppCompatActivity() {
     private fun httpPostJson(urlStr: String, jsonBody: String): JSONObject? {
         return try {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 4000
-                readTimeout = 4000
-                doOutput = true
+                requestMethod = "POST"; connectTimeout = 4000; readTimeout = 4000; doOutput = true
                 setRequestProperty("Content-Type", "application/json")
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(jsonBody) }
@@ -767,39 +975,30 @@ class MainActivity : AppCompatActivity() {
             val text = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
             conn.disconnect()
             JSONObject(text)
-        } catch (_: Exception) {
-            null
-        }
+        } catch (_: Exception) { null }
     }
 
     private fun httpGetJson(urlStr: String): JSONObject? {
         return try {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 4000
-                readTimeout = 4000
+                requestMethod = "GET"; connectTimeout = 4000; readTimeout = 4000
             }
             val text = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
             conn.disconnect()
             JSONObject(text)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun requestAllFilesAccess() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                data = Uri.parse("package:$packageName")
-            }
-            startActivity(intent)
-        } else {
-            Toast.makeText(this, "Phone storage access already enabled", Toast.LENGTH_SHORT).show()
-        }
+        } catch (_: Exception) { null }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun openCompanionWebView(url: String) {
+    private fun openCompanionWebView(baseUrl: String, token: String) {
+        stopInlineQrScanner()
+        currentPcBaseUrl = baseUrl
+        currentPcToken = token
+        getSharedPreferences("syncora", MODE_PRIVATE).edit()
+            .putString("last_pc_base_url", baseUrl)
+            .putString("last_pc_token", token)
+            .apply()
+
         val wv = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#090c14"))
             settings.javaScriptEnabled = true
@@ -812,8 +1011,39 @@ class MainActivity : AppCompatActivity() {
                 override fun onPermissionRequest(request: PermissionRequest?) {
                     request?.grant(request.resources)
                 }
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    fileChooserCallback?.onReceiveValue(null)
+                    fileChooserCallback = filePathCallback
+                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                    filePickerLauncher.launch(Intent.createChooser(intent, "Select file(s) to upload"))
+                    return true
+                }
             }
-            loadUrl(url)
+            setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+                try {
+                    val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                    val req = DownloadManager.Request(Uri.parse(url)).apply {
+                        setTitle(fileName)
+                        setDescription("Downloading from Syncora PC")
+                        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Syncora/$fileName")
+                    }
+                    val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                    dm.enqueue(req)
+                    Toast.makeText(this@MainActivity, "Downloading $fileName to Downloads/Syncora", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    Toast.makeText(this@MainActivity, "Download error: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            loadUrl("$baseUrl/?token=$token")
         }
         webView = wv
         setContentView(wv)

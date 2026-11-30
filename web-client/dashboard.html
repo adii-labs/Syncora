@@ -23,8 +23,9 @@
   .card h2 { font-size:12px; text-transform:uppercase; letter-spacing:0.8px; color:var(--muted); margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; }
   .qr-box { background:#fff; border-radius:18px; padding:14px; width:215px; height:215px; margin:0 auto 14px; display:flex; align-items:center; justify-content:center; }
   .qr-box img { width:100%; height:100%; }
-  .row-box { display:flex; gap:8px; align-items:center; background:rgba(0,0,0,0.28); border:1px solid var(--line); border-radius:12px; padding:9px 12px; font-size:13px; margin-bottom:10px; }
+  .row-box { display:flex; gap:8px; align-items:center; background:rgba(0,0,0,0.28); border:1px solid var(--line); border-radius:12px; padding:10px 12px; font-size:13px; margin-bottom:10px; }
   .row-box input { background:none; border:none; color:var(--text); font-size:13px; flex:1; outline:none; font-weight:600; }
+  .ip-clean { flex:1; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:17px; font-weight:800; color:var(--cyan); letter-spacing:0.5px; }
   button.btn { background:linear-gradient(135deg,var(--cyan),var(--indigo)); color:#fff; border:none; border-radius:10px; padding:7px 13px; font-size:12px; font-weight:600; cursor:pointer; }
   button.btn-sec { background:rgba(255,255,255,0.08); color:var(--text); border:none; border-radius:10px; padding:7px 12px; font-size:12px; font-weight:600; cursor:pointer; }
   .left-col, .right-col { display:flex; flex-direction:column; gap:18px; }
@@ -48,11 +49,14 @@
   .pf-row { display:flex; align-items:center; justify-content:space-between; background:rgba(0,0,0,0.24); border-radius:11px; padding:8px 12px; font-size:13px; }
   .pf-left { display:flex; align-items:center; gap:8px; cursor:pointer; flex:1; min-width:0; }
 
-  .av-grid { display:grid; grid-template-columns:210px 1fr; gap:14px; align-items:center; }
-  .cam-preview { width:100%; height:130px; background:#04060d; border-radius:14px; overflow:hidden; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:12px; }
+  .av-grid { display:grid; grid-template-columns:220px 1fr; gap:16px; align-items:center; }
+  .cam-preview { width:100%; height:138px; background:#04060d; border-radius:14px; overflow:hidden; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:12px; }
   .cam-preview img { width:100%; height:100%; object-fit:cover; }
   .vu-bar-bg { height:8px; background:rgba(255,255,255,0.1); border-radius:999px; overflow:hidden; margin-top:6px; }
-  .vu-bar-fill { height:100%; width:0%; background:linear-gradient(90deg,var(--green),var(--cyan),var(--indigo)); transition:width 0.1s; }
+  .vu-bar-fill { height:100%; width:0%; background:linear-gradient(90deg,var(--green),var(--cyan),var(--indigo)); transition:width 0.08s; }
+  .mic-graph { display:flex; align-items:flex-end; gap:4px; height:42px; margin-top:12px; padding:6px 8px; background:rgba(0,0,0,0.28); border-radius:12px; }
+  .mic-bar { flex:1; min-height:4px; height:10%; border-radius:4px; background:linear-gradient(180deg,var(--cyan),var(--indigo)); transition:height 0.08s ease; }
+  .av-hint { font-size:11px; color:var(--muted); margin-top:8px; line-height:1.4; }
 
   /* Connect/Cancel & Auto-Scan OTP Modal */
   .modal-bg { position:fixed; inset:0; background:rgba(4,7,15,0.82); backdrop-filter:blur(10px); z-index:300; display:none; align-items:center; justify-content:center; padding:20px; }
@@ -84,7 +88,7 @@
     <h3 style="font-size:18px;margin-bottom:6px;">Enter This Code on Phone</h3>
     <p id="otpDesc" style="font-size:13px;color:var(--muted);">Device connecting via Auto-Scan</p>
     <div class="otp-big" id="otpCodeVal">000000</div>
-    <button class="btn-sec" style="width:100%;padding:10px;" onclick="document.getElementById('otpModal').classList.remove('show')">Dismiss</button>
+    <button class="btn-cancel" style="width:100%;padding:12px;border-radius:14px;font-weight:700;border:none;cursor:pointer;" onclick="dismissOtp()">Dismiss &amp; Cancel</button>
   </div>
 </div>
 
@@ -107,8 +111,8 @@
           <button class="btn" onclick="savePcName()">Save</button>
         </div>
         <div class="row-box">
-          <span id="baseUrl" style="flex:1;font-family:monospace;overflow:hidden;text-overflow:ellipsis;">http://...</span>
-          <button class="btn-sec" onclick="navigator.clipboard?.writeText(document.getElementById('baseUrl').textContent)">Copy</button>
+          <span id="lanIpOnly" class="ip-clean">10.0.0.1</span>
+          <button class="btn-sec" onclick="navigator.clipboard?.writeText(document.getElementById('lanIpOnly').textContent)">Copy IP</button>
         </div>
       </div>
 
@@ -116,9 +120,9 @@
         <h2><span>Phone Mirror</span><span id="mirrorState" style="font-size:11px;text-transform:none">Standby</span></h2>
         <div class="mirror-box" id="phoneMirrorBox"><span style="color:var(--muted);font-size:12px;">Phone Screen Share OFF</span></div>
         <div class="mirror-nav">
-          <button class="btn-sec" onclick="sendCtrl({action:'system',key:'back'})">Back</button>
-          <button class="btn-sec" onclick="sendCtrl({action:'system',key:'home'})">Home</button>
-          <button class="btn-sec" onclick="sendCtrl({action:'system',key:'recents'})">Apps</button>
+          <button class="btn-sec" onclick="sendCtrl({action:'back'})">Back</button>
+          <button class="btn-sec" onclick="sendCtrl({action:'home'})">Home</button>
+          <button class="btn-sec" onclick="sendCtrl({action:'recents'})">Apps</button>
         </div>
       </div>
     </div>
@@ -150,12 +154,14 @@
       </div>
 
       <div class="card">
-        <h2><span>Webcam & Mic</span><span id="avLiveBadge" style="font-size:11px;text-transform:none">Standby</span></h2>
+        <h2><span>Webcam &amp; Mic</span><span id="avLiveBadge" style="font-size:11px;text-transform:none">Standby</span></h2>
         <div class="av-grid">
           <div class="cam-preview" id="camPreviewBox">Camera Offline</div>
           <div>
             <div style="display:flex;justify-content:space-between;font-size:12px;"><span>Phone Mic</span><strong id="micLvlTxt">0%</strong></div>
             <div class="vu-bar-bg"><div class="vu-bar-fill" id="micVuFill"></div></div>
+            <div class="mic-graph" id="micGraph"></div>
+            <div class="av-hint" id="avDriverHint">Turn on Camera / Mic Share in Phone Settings. For browser Webcam Test, install OBS Virtual Camera &amp; VB-Cable.</div>
           </div>
         </div>
       </div>
@@ -169,8 +175,23 @@
 </div>
 
 <script>
-let dashWs = null, pendingReqId = '', activePhoneUrl = '', activePhoneToken = '', pfCurrentPath = '', pfParentPath = null;
+let dashWs = null, pendingReqId = '', pendingOtpReqId = '', activePhoneUrl = '', activePhoneToken = '', pfCurrentPath = '', pfParentPath = null;
 let camMounted = false, mirrorMounted = false;
+const micHist = new Array(20).fill(6);
+
+// Build animated 20-bar mic graph
+const micGraphEl = document.getElementById('micGraph');
+for (let i = 0; i < 20; i++) {
+  const b = document.createElement('div');
+  b.className = 'mic-bar';
+  micGraphEl.appendChild(b);
+}
+function pushMicBar(lvl) {
+  micHist.shift();
+  micHist.push(Math.max(6, Math.min(100, lvl)));
+  const bars = micGraphEl.children;
+  for (let i = 0; i < bars.length; i++) bars[i].style.height = micHist[i] + '%';
+}
 
 function sendCtrl(cmd) { if (dashWs && dashWs.readyState === WebSocket.OPEN) dashWs.send(JSON.stringify({ type:'phone_control', ...cmd })); }
 
@@ -179,6 +200,13 @@ async function respondPair(approve) {
   if (!pendingReqId) return;
   await fetch('/api/pair/respond', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ req_id: pendingReqId, approve }) });
   pendingReqId = '';
+}
+
+async function dismissOtp() {
+  document.getElementById('otpModal').classList.remove('show');
+  if (!pendingOtpReqId) return;
+  await fetch('/api/pair/respond', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ req_id: pendingOtpReqId, approve: false }) });
+  pendingOtpReqId = '';
 }
 
 async function savePcName() {
@@ -233,20 +261,30 @@ function pfGoUp() { if (pfParentPath !== null) loadPhoneFiles(pfParentPath); }
 
 function updateAV(st) {
   if (!st) return;
-  document.getElementById('micLvlTxt').textContent = (st.mic_level || 0) + '%';
-  document.getElementById('micVuFill').style.width = (st.mic_level || 0) + '%';
-  if (st.cam_live && !camMounted) {
+  const lvl = st.mic_level || 0;
+  document.getElementById('micLvlTxt').textContent = lvl + '%';
+  document.getElementById('micVuFill').style.width = lvl + '%';
+  pushMicBar(lvl);
+  const camLive = !!(st.cam_live || st.cam_active);
+  const micLive = !!(st.mic_live || st.mic_active || lvl > 0);
+  if (camLive && !camMounted) {
     document.getElementById('camPreviewBox').innerHTML = `<img src="/api/av/cam.mjpeg?t=${Date.now()}">`;
-    document.getElementById('avLiveBadge').textContent = 'LIVE'; camMounted = true;
-  } else if (!st.cam_live && camMounted) {
+    camMounted = true;
+  } else if (!camLive && camMounted) {
     document.getElementById('camPreviewBox').innerHTML = 'Camera Offline';
-    document.getElementById('avLiveBadge').textContent = 'Standby'; camMounted = false;
+    camMounted = false;
   }
+  document.getElementById('avLiveBadge').textContent = (camLive || micLive) ? 'LIVE' : 'Standby';
+  document.getElementById('avLiveBadge').style.color = (camLive || micLive) ? 'var(--green)' : 'var(--muted)';
+  const vcam = st.vcam_ready ? 'OBS Virtual Cam: Ready' : 'OBS Virtual Cam: Not Installed';
+  const vmic = st.vmic_ready ? 'VB-Cable Mic: Ready' : 'VB-Cable Mic: Not Installed';
+  document.getElementById('avDriverHint').textContent = `${vcam} • ${vmic}`;
 }
 
 function mountMirror(live) {
   if (live && !mirrorMounted) {
     document.getElementById('mirrorState').textContent = 'LIVE';
+    document.getElementById('mirrorState').style.color = 'var(--green)';
     document.getElementById('phoneMirrorBox').innerHTML = `<img id="pmImg" src="/api/phone-mirror/mjpeg?t=${Date.now()}">`;
     mirrorMounted = true;
     const img = document.getElementById('pmImg');
@@ -254,10 +292,15 @@ function mountMirror(live) {
     img.addEventListener('mousedown', (e) => { const r = img.getBoundingClientRect(); dPos = { nx:(e.clientX-r.left)/r.width, ny:(e.clientY-r.top)/r.height }; });
     img.addEventListener('mouseup', (e) => {
       if (!dPos) return; const r = img.getBoundingClientRect(), u = { nx:(e.clientX-r.left)/r.width, ny:(e.clientY-r.top)/r.height };
-      if (Math.hypot(u.nx-dPos.nx, u.ny-dPos.ny) < 0.03) sendCtrl({ action:'tap', nx:u.nx, ny:u.ny });
+      if (Math.hypot(u.nx-dPos.nx, u.ny-dPos.ny) < 0.03) sendCtrl({ action:'tap', x:u.nx, y:u.ny });
       else sendCtrl({ action:'swipe', x1:dPos.nx, y1:dPos.ny, x2:u.nx, y2:u.ny });
       dPos = null;
     });
+  } else if (!live && mirrorMounted) {
+    document.getElementById('mirrorState').textContent = 'Standby';
+    document.getElementById('mirrorState').style.color = 'var(--muted)';
+    document.getElementById('phoneMirrorBox').innerHTML = '<span style="color:var(--muted);font-size:12px;">Phone Screen Share OFF</span>';
+    mirrorMounted = false;
   }
 }
 
@@ -265,7 +308,8 @@ async function init() {
   const info = await (await fetch('/api/info')).json();
   document.getElementById('pcNameInput').value = info.pc_name || info.hostname;
   document.getElementById('subHost').textContent = `${info.pc_name || info.hostname} • v1.0.0`;
-  document.getElementById('baseUrl').textContent = info.base_url;
+  const cleanIp = info.lan_ip || (info.base_url || '').replace(/^https?:\/\//, '').split(':')[0];
+  document.getElementById('lanIpOnly').textContent = cleanIp;
   renderDevices(info.phones || []); applyFileSettingsUI(info.file_settings); updateAV(info.av_status);
   if (info.phone_mirror_live) mountMirror(true);
 
@@ -282,10 +326,12 @@ async function init() {
       document.getElementById('pairDesc').textContent = `${m.device_name} (${m.ip}) wants to connect via ${m.method.toUpperCase()}.`;
       document.getElementById('pairModal').classList.add('show');
     } else if (m.type === 'pair_otp') {
+      pendingOtpReqId = m.req_id;
       document.getElementById('otpDesc').textContent = `Enter this 6-digit code on ${m.device_name}:`;
       document.getElementById('otpCodeVal').textContent = m.code;
       document.getElementById('otpModal').classList.add('show');
     } else if (m.type === 'pair_otp_done') {
+      pendingOtpReqId = '';
       document.getElementById('otpModal').classList.remove('show');
     }
   };

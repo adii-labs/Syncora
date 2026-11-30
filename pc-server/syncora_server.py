@@ -23,6 +23,7 @@ import mimetypes
 import secrets
 import socket
 import struct
+import threading
 import time
 import traceback
 import urllib.parse
@@ -201,6 +202,10 @@ class SyncoraServer:
 
         # Pairing requests: req_id -> {method, device_name, ip, status, otp, created}
         self.pair_requests: dict[str, dict] = {}
+        self.audio_subscribers: set[WebSocketClient] = set()
+        self._audio_thread = None
+        self._audio_stop = threading.Event()
+        self._last_mic_level: int = 0
 
         # Phone Mirror state
         self.phone_mirror_jpeg: bytes = b""
@@ -579,9 +584,30 @@ class SyncoraServer:
                     await self._safe_close(writer)
                     return
                 try:
-                    await self._send_json(writer, self.files.list_directory((query.get("path") or [""])[0]))
+                    await self._send_json(writer, self.files.list_directory(
+                        (query.get("path") or [""])[0],
+                        show_hidden=((query.get("show_hidden") or ["0"])[0] == "1"),
+                        sort_by=(query.get("sort_by") or ["name"])[0],
+                        sort_order=(query.get("sort_order") or ["asc"])[0],
+                    ))
                 except (PermissionError, FileNotFoundError) as e:
                     await self._send_json(writer, {"enabled": self.files.enabled, "error": str(e), "items": []}, "403 Forbidden")
+                await self._safe_close(writer)
+                return
+
+            if path == "/api/files/thumb":
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_http(writer, "401 Unauthorized", "text/plain", b"Unauthorized")
+                    await self._safe_close(writer)
+                    return
+                try:
+                    thumb = await asyncio.to_thread(self.files.make_image_thumbnail, (query.get("path") or [""])[0])
+                    if thumb:
+                        await self._send_http(writer, "200 OK", "image/jpeg", thumb, extra_headers=["Cache-Control: max-age=300"])
+                    else:
+                        await self._send_http(writer, "404 Not Found", "text/plain", b"No thumbnail")
+                except Exception:
+                    await self._send_http(writer, "404 Not Found", "text/plain", b"No thumbnail")
                 await self._safe_close(writer)
                 return
 
@@ -610,13 +636,18 @@ class SyncoraServer:
                     return
                 try:
                     fp = self.files.resolve_safe_path(req_path, allow_received=allow_received)
-                    await self._stream_file_response(writer, fp, range_header=headers.get("range", ""), as_download=(path == "/api/files/download"))
+                    if path == "/api/files/download" and fp.is_dir():
+                        zname, zbytes = await asyncio.to_thread(self.files.make_folder_zip_bytes, req_path)
+                        hdrs = [f'Content-Disposition: attachment; filename="{zname}"']
+                        await self._send_http(writer, "200 OK", "application/zip", zbytes, extra_headers=hdrs)
+                    else:
+                        await self._stream_file_response(writer, fp, range_header=headers.get("range", ""), as_download=(path == "/api/files/download"))
                 except PermissionError as e:
                     await self._send_http(writer, "403 Forbidden", "text/plain", str(e).encode("utf-8"))
                 await self._safe_close(writer)
                 return
 
-            if path in ("/api/files/mkdir", "/api/files/rename", "/api/files/delete", "/api/files/move") and method == "POST":
+            if path in ("/api/files/mkdir", "/api/files/rename", "/api/files/delete", "/api/files/move", "/api/files/copy") and method == "POST":
                 if not self._is_authorized(query, peer_ip, allow_local=True):
                     await self._send_json(writer, {"error": "Unauthorized"}, "401 Unauthorized")
                     await self._safe_close(writer)
@@ -635,6 +666,9 @@ class SyncoraServer:
                         await self._send_json(writer, {"ok": True})
                     elif path == "/api/files/move":
                         res_p = self.files.move_item(data.get("path", ""), data.get("dest_dir", ""))
+                        await self._send_json(writer, {"ok": True, "path": res_p})
+                    elif path == "/api/files/copy":
+                        res_p = self.files.copy_item(data.get("path", ""), data.get("dest_dir", ""))
                         await self._send_json(writer, {"ok": True, "path": res_p})
                 except Exception as e:
                     await self._send_json(writer, {"ok": False, "error": str(e)}, "400 Bad Request")
@@ -844,6 +878,9 @@ class SyncoraServer:
             self.clients.pop(cid, None)
             await self._safe_close(writer)
             if role == "phone":
+                self.audio_subscribers.discard(client)
+                if not self.audio_subscribers:
+                    self._audio_stop.set()
                 self.av.stop_camera()
                 self.av.stop_mic()
                 await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
@@ -876,8 +913,44 @@ class SyncoraServer:
         if mtype == "mic_audio":
             b64 = msg.get("data", "")
             if b64:
-                self.av.push_mic_pcm(base64.b64decode(b64), sample_rate=int(msg.get("sr", 16000)))
-                await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
+                raw = base64.b64decode(b64)
+                self.av.push_mic_pcm(raw, sample_rate=int(msg.get("sr", 16000)))
+                lvl = 0
+                try:
+                    n = len(raw) // 2
+                    if n > 0:
+                        samples = struct.unpack(f"<{n}h", raw[:n * 2])
+                        rms = (sum(s * s for s in samples) / n) ** 0.5
+                        lvl = min(100, int((rms / 12000.0) * 100))
+                except Exception:
+                    pass
+                self._last_mic_level = lvl
+                st = self.av.get_status()
+                st["mic_level"] = lvl
+                await self.broadcast_dashboards({"type": "av_status", "status": st})
+            return
+        if mtype == "phone_screen_frame":
+            b64 = msg.get("data", "")
+            if b64:
+                was_live = (time.time() - self.phone_mirror_ts < 4.0) and bool(self.phone_mirror_jpeg)
+                self.phone_mirror_jpeg = base64.b64decode(b64)
+                self.phone_mirror_ts = time.time()
+                self._mirror_event.set(); self._mirror_event.clear()
+                if not was_live:
+                    await self.broadcast_dashboards({"type": "phone_mirror_status", "live": True})
+            return
+        if mtype == "phone_screen_stop":
+            self.phone_mirror_ts = 0.0
+            await self.broadcast_dashboards({"type": "phone_mirror_status", "live": False})
+            return
+        if mtype == "pc_audio_start":
+            self.audio_subscribers.add(client)
+            self._ensure_pc_audio_thread(asyncio.get_running_loop())
+            return
+        if mtype == "pc_audio_stop":
+            self.audio_subscribers.discard(client)
+            if not self.audio_subscribers:
+                self._audio_stop.set()
             return
         if mtype == "av_stop":
             if msg.get("target") in ("cam", "all"):
@@ -890,10 +963,18 @@ class SyncoraServer:
             self.engine.move_mouse(msg.get("dx", 0), msg.get("dy", 0))
             return
         if mtype == "touch_abs":
-            self.engine.touch_absolute(msg.get("nx", 0.5), msg.get("ny", 0.5), msg.get("action", "click"), msg.get("button", "left"))
+            act = msg.get("action", "click")
+            btn = msg.get("button", "left")
+            self.engine.touch_absolute(msg.get("nx", 0.5), msg.get("ny", 0.5), act, btn)
+            if btn == "left" and act in ("click", "up"):
+                asyncio.create_task(self._check_focus_after_click(client))
             return
         if mtype == "mouse_btn":
-            self.engine.mouse_button(msg.get("button", "left"), msg.get("action", "click"))
+            act = msg.get("action", "click")
+            btn = msg.get("button", "left")
+            self.engine.mouse_button(btn, act)
+            if btn == "left" and act in ("click", "up"):
+                asyncio.create_task(self._check_focus_after_click(client))
             return
         if mtype == "mouse_scroll":
             self.engine.mouse_scroll(msg.get("dy", 0), msg.get("dx", 0))
@@ -923,6 +1004,80 @@ class SyncoraServer:
             cur = self.engine.get_clipboard()
             self.last_clipboard = cur
             await client.send_json({"type": "clipboard_update", "text": cur, "source": "pc", "history": self.clipboard_history})
+
+    async def _check_focus_after_click(self, client: WebSocketClient):
+        await asyncio.sleep(0.09)
+        if not client.closed and self.engine.is_text_input_focused():
+            await client.send_json({"type": "input_focus", "focused": True})
+
+    def _ensure_pc_audio_thread(self, loop: asyncio.AbstractEventLoop):
+        if self._audio_thread and self._audio_thread.is_alive():
+            return
+        self._audio_stop.clear()
+
+        def _worker():
+            try:
+                import sounddevice as sd
+                import numpy as np
+            except Exception:
+                asyncio.run_coroutine_threadsafe(
+                    self.broadcast_phones({"type": "pc_audio_status", "ok": False, "reason": "Run Setup_Virtual_Cam_Mic.bat to install sounddevice for PC audio."}),
+                    loop,
+                )
+                return
+
+            sr = 22050
+            block = 1323  # ~60ms chunks
+            stream = None
+            try:
+                devs = sd.query_devices()
+                chosen = None
+                for idx, d in enumerate(devs):
+                    if d.get("max_input_channels", 0) > 0:
+                        nm = str(d.get("name", "")).lower()
+                        if any(k in nm for k in ("stereo mix", "loopback", "cable output", "what u hear", "wave out")):
+                            chosen = idx
+                            break
+                if chosen is None:
+                    chosen = sd.default.device[0] if isinstance(sd.default.device, (list, tuple)) else sd.default.device
+
+                def _cb(indata, frames, time_info, status):
+                    if self._audio_stop.is_set() or not self.audio_subscribers:
+                        return
+                    try:
+                        mono = indata[:, 0] if indata.ndim > 1 else indata
+                        pcm16 = np.clip(mono * 32767.0, -32768, 32767).astype("<i2").tobytes()
+                        b64 = base64.b64encode(pcm16).decode("ascii")
+                        msg = json.dumps({"type": "pc_audio", "sr": sr, "pcm": b64})
+                        for c in list(self.audio_subscribers):
+                            if not c.closed:
+                                asyncio.run_coroutine_threadsafe(c.send_text(msg), loop)
+                    except Exception:
+                        pass
+
+                stream = sd.InputStream(device=chosen, channels=1, samplerate=sr, blocksize=block, dtype="float32", callback=_cb)
+                stream.start()
+                asyncio.run_coroutine_threadsafe(
+                    self.broadcast_phones({"type": "pc_audio_status", "ok": True}),
+                    loop,
+                )
+                while not self._audio_stop.is_set() and self.audio_subscribers:
+                    time.sleep(0.15)
+            except Exception as e:
+                asyncio.run_coroutine_threadsafe(
+                    self.broadcast_phones({"type": "pc_audio_status", "ok": False, "reason": f"PC audio unavailable ({e}). Enable Stereo Mix or VB-Cable."}),
+                    loop,
+                )
+            finally:
+                try:
+                    if stream:
+                        stream.stop()
+                        stream.close()
+                except Exception:
+                    pass
+
+        self._audio_thread = threading.Thread(target=_worker, daemon=True)
+        self._audio_thread.start()
 
     async def start(self, open_browser: bool = True):
         loop = asyncio.get_running_loop()

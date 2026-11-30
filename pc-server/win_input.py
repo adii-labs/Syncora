@@ -305,3 +305,44 @@ class SyncoraInputEngine:
                     user32.CloseClipboard()
             time.sleep(0.02)
         return False
+
+    def is_text_input_focused(self) -> bool:
+        """Detect if a text input field / caret or I-beam cursor is active on Windows."""
+        if not IS_WINDOWS:
+            return False
+        try:
+            class RECT(ctypes.Structure):
+                _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                            ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+            class GUITHREADINFO(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", wintypes.DWORD),
+                    ("flags", wintypes.DWORD),
+                    ("hwndActive", wintypes.HWND),
+                    ("hwndFocus", wintypes.HWND),
+                    ("hwndCapture", wintypes.HWND),
+                    ("hwndMenuOwner", wintypes.HWND),
+                    ("hwndMoveSize", wintypes.HWND),
+                    ("hwndCaret", wintypes.HWND),
+                    ("rcCaret", RECT),
+                ]
+            gti = GUITHREADINFO()
+            gti.cbSize = ctypes.sizeof(GUITHREADINFO)
+            if user32.GetGUIThreadInfo(0, ctypes.byref(gti)):
+                # GUI_CARETBLINKING = 0x1 or active caret handle with non-zero rect
+                if gti.hwndCaret or (gti.flags & 0x1) or (gti.rcCaret.bottom > gti.rcCaret.top):
+                    return True
+            class POINT(ctypes.Structure):
+                _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+            class CURSORINFO(ctypes.Structure):
+                _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
+                            ("hCursor", wintypes.HANDLE), ("ptScreenPos", POINT)]
+            ci = CURSORINFO()
+            ci.cbSize = ctypes.sizeof(CURSORINFO)
+            if user32.GetCursorInfo(ctypes.byref(ci)):
+                ibeam = user32.LoadCursorW(0, 32513)  # IDC_IBEAM
+                if ci.hCursor and ibeam and ci.hCursor == ibeam:
+                    return True
+        except Exception:
+            pass
+        return False
