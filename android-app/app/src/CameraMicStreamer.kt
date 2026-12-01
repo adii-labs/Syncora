@@ -17,6 +17,7 @@ import android.media.ImageReader
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.HandlerThread
+import android.view.OrientationEventListener
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
@@ -41,6 +42,8 @@ class CameraMicStreamer(
     private var camThread: HandlerThread? = null
     @Volatile private var lastCamPushMs = 0L
     @Volatile var currentFacing: String = "front"
+    @Volatile private var deviceRotationDeg: Int = 0
+    private var orientListener: OrientationEventListener? = null
         private set
 
     @SuppressLint("MissingPermission")
@@ -117,8 +120,17 @@ class CameraMicStreamer(
             }
             if (chosenId == null) { camRunning.set(false); return }
 
-            val rotDeg = sensorOrientation
+            val sensorRot = sensorOrientation
             val isFront = (currentFacing == "front")
+            try {
+                orientListener?.disable()
+                orientListener = object : OrientationEventListener(context.applicationContext) {
+                    override fun onOrientationChanged(orientation: Int) {
+                        if (orientation == ORIENTATION_UNKNOWN) return
+                        deviceRotationDeg = (((orientation + 45) / 90) * 90) % 360
+                    }
+                }.apply { enable() }
+            } catch (_: Exception) {}
 
             camThread = HandlerThread("SyncoraCamThread").apply { start() }
             val handler = Handler(camThread!!.looper)
@@ -133,7 +145,8 @@ class CameraMicStreamer(
                             val buf = img.planes[0].buffer
                             val rawBytes = ByteArray(buf.remaining())
                             buf.get(rawBytes)
-                            val upright = rotateJpegUpright(rawBytes, rotDeg, isFront)
+                            val dynamicRot = if (isFront) (sensorRot - deviceRotationDeg + 360) % 360 else (sensorRot + deviceRotationDeg) % 360
+                            val upright = rotateJpegUpright(rawBytes, dynamicRot, isFront)
                             pushCameraJpeg(upright)
                         }
                     } catch (_: Exception) {
@@ -196,6 +209,7 @@ class CameraMicStreamer(
 
     fun stopCameraStream() {
         camRunning.set(false)
+        try { orientListener?.disable() } catch (_: Exception) {}; orientListener = null
         try { camSession?.close() } catch (_: Exception) {}
         try { camDevice?.close() } catch (_: Exception) {}
         try { camReader?.close() } catch (_: Exception) {}

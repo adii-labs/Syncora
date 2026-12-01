@@ -103,7 +103,7 @@
 
   /* Draggable Floating Keyboard Icon Button */
   .fab-kbd {
-    position:fixed; right:16px; bottom:84px; z-index:120; width:48px; height:48px; border-radius:50%;
+    position:fixed; right:16px; bottom:84px; z-index:250; width:48px; height:48px; border-radius:50%;
     background:rgba(18,24,38,0.88); border:1px solid rgba(56,189,248,0.45); color:var(--cyan);
     display:none; align-items:center; justify-content:center; backdrop-filter:blur(10px);
     box-shadow:0 8px 24px rgba(0,0,0,0.45); touch-action:none;
@@ -439,8 +439,24 @@ function connectWs() {
       screenPending = false;
       requestNextScreenFrame();
     }
-    else if (m.type === 'av_cmd' && m.cmd === 'cam_facing') {
-      window.SyncoraNative?.setCameraFacing?.(m.facing || 'front');
+    else if (m.type === 'phone_control') {
+      window.SyncoraNative?.performRemoteControl?.(JSON.stringify(m));
+    }
+    else if (m.type === 'clipboard_update' && m.text && m.source !== 'phone') {
+      window.SyncoraNative?.setPhoneClipboard?.(m.text);
+    }
+    else if (m.type === 'av_cmd') {
+      if (m.cmd === 'cam_facing') window.SyncoraNative?.setCameraFacing?.(m.facing || 'front');
+      else if (m.cmd === 'cam_start') {
+        document.getElementById('swCam').checked = true;
+        window.SyncoraNative?.setCameraFacing?.(m.facing || 'front');
+        window.SyncoraNative?.setCameraShare?.(true);
+      }
+      else if (m.cmd === 'cam_stop') {
+        document.getElementById('swCam').checked = false;
+        window.SyncoraNative?.setCameraShare?.(false);
+        wsSend({ type:'av_stop', target:'cam' });
+      }
     }
   };
 }
@@ -451,6 +467,10 @@ fetch(`/api/info?token=${encodeURIComponent(TOKEN)}`).then(r=>r.json()).then(d =
 }).catch(()=>{});
 
 // ---------------- SMART ANDROID BACK BUTTON ----------------
+window.onPhoneClipboardChanged = function(txt) {
+  if (txt && txt.trim()) wsSend({ type:'clipboard_set', text: txt });
+};
+
 window.SyncoraHandleBack = function() {
   if (document.getElementById('sheetBg').classList.contains('show')) { closeSheet(); return true; }
   if (document.getElementById('mediaViewer').classList.contains('show')) { closeViewer(); return true; }
@@ -1146,7 +1166,7 @@ function playPcAudioChunk(b64, sr) {
 }
 
 // Pixel-perfect object-fit:contain coordinate mapping (fixes corner & edge touch offset!)
-function screenNorm(touch) {
+function screenRectInfo() {
   const img = document.getElementById('scrImg');
   const r = img.getBoundingClientRect();
   const natW = img.naturalWidth || 16, natH = img.naturalHeight || 9;
@@ -1160,9 +1180,18 @@ function screenNorm(touch) {
     renderH = r.width / imgAspect;
     offY = (r.height - renderH) / 2;
   }
+  return { left: r.left + offX, top: r.top + offY, width: Math.max(1, renderW), height: Math.max(1, renderH) };
+}
+function isTouchInsideScreen(touch) {
+  const b = screenRectInfo();
+  return touch.clientX >= b.left && touch.clientX <= (b.left + b.width) &&
+         touch.clientY >= b.top  && touch.clientY <= (b.top  + b.height);
+}
+function screenNorm(touch) {
+  const b = screenRectInfo();
   return {
-    nx: Math.max(0, Math.min(1, (touch.clientX - (r.left + offX)) / Math.max(1, renderW))),
-    ny: Math.max(0, Math.min(1, (touch.clientY - (r.top + offY)) / Math.max(1, renderH)))
+    nx: Math.max(0, Math.min(1, (touch.clientX - b.left) / b.width)),
+    ny: Math.max(0, Math.min(1, (touch.clientY - b.top) / b.height))
   };
 }
 
@@ -1170,6 +1199,7 @@ const scrStage = document.getElementById('scrStage');
 let scStart = null, scLongTimer = null, scLongFired = false, scDragging = false;
 
 scrStage.addEventListener('touchstart', (e) => {
+  if (!e.touches.length || !isTouchInsideScreen(e.touches[0])) { scStart = null; return; }
   e.preventDefault();
   if (e.touches.length === 2 && touchEnabled) {
     clearTimeout(scLongTimer);
@@ -1242,6 +1272,7 @@ scrStage.addEventListener('touchend', (e) => {
 const fab = document.getElementById('fabKbd');
 let fabDrag = null;
 fab.addEventListener('touchstart', (e) => {
+  e.stopPropagation();
   const t = e.touches[0], r = fab.getBoundingClientRect();
   fabDrag = { ox: t.clientX - r.left, oy: t.clientY - r.top, sx: t.clientX, sy: t.clientY, moved: false };
 });
@@ -1256,10 +1287,12 @@ fab.addEventListener('touchmove', (e) => {
     fab.style.left = x + 'px'; fab.style.top = y + 'px'; fab.style.right = 'auto'; fab.style.bottom = 'auto';
   }
 }, { passive:false });
-fab.addEventListener('touchend', () => {
+fab.addEventListener('touchend', (e) => {
+  e.stopPropagation();
   if (fabDrag && !fabDrag.moved) focusKbd();
   fabDrag = null;
 });
+fab.addEventListener('click', (e) => { e.stopPropagation(); focusKbd(); });
 
 // ---------------- SETTINGS: NATIVE CAMERA, MIC & PHONE SCREEN ----------------
 function setMouseSpeed(v) { mouseSpeed = parseFloat(v); document.getElementById('spdVal').textContent = mouseSpeed.toFixed(1) + 'x'; }

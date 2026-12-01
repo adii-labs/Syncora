@@ -10,6 +10,8 @@ Syncora v1.0.0 — Virtual Webcam, Silent Virtual Mic & Test/Record Audio Bridge
 import asyncio
 import io
 import math
+import mmap
+import sys
 import struct
 import time
 import wave
@@ -37,6 +39,10 @@ except ImportError:
 class SyncoraAVBridge:
     def __init__(self):
         self.latest_jpeg: bytes = b""
+        self.latest_front_jpeg: bytes = b""
+        self.latest_back_jpeg: bytes = b""
+        self.last_front_ts: float = 0.0
+        self.last_back_ts: float = 0.0
         self.cam_active: bool = False
         self.cam_facing: str = "front"
         self.mic_active: bool = False
@@ -57,7 +63,11 @@ class SyncoraAVBridge:
         self._vcam_size = (0, 0)
         self._vmic_stream = None
         self._mon_stream = None
-        self._vcam_device_name = ""
+        self._vcam_device_name = "Syncora Native Virtual Cam (Shared Memory)"
+        self._shm_front = None
+        self._shm_back = None
+        self._shm_seq_f = 0
+        self._shm_seq_b = 0
         self._vmic_device_name = ""
         self._detect_drivers()
 
@@ -80,6 +90,8 @@ class SyncoraAVBridge:
             "cam_live": cam_live,
             "cam_active": cam_live,
             "cam_facing": self.cam_facing,
+            "front_live": self.cam_active and (now - self.last_front_ts < 4.0) and bool(self.latest_front_jpeg),
+            "back_live": self.cam_active and (now - self.last_back_ts < 4.0) and bool(self.latest_back_jpeg),
             "mic_live": mic_live,
             "mic_active": mic_live,
             "mic_monitor": self.mic_monitor,
@@ -122,6 +134,32 @@ class SyncoraAVBridge:
         self.last_wav = buf.getvalue()
         return self.last_wav
 
+    def _write_shm_frame(self, jpeg_bytes: bytes, is_back: bool = False):
+        """Write 640x480 bottom-up BGR24 frame into Windows Shared Memory for SyncoraVirtualCam.dll."""
+        try:
+            W, H = 640, 480
+            total = 16 + W * H * 3
+            tag = "Local\\SyncoraCamBack" if is_back else "Local\\SyncoraCamFront"
+            shm = self._shm_back if is_back else self._shm_front
+            if shm is None:
+                shm = mmap.mmap(-1, total, tagname=tag, access=mmap.ACCESS_WRITE)
+                if is_back: self._shm_back = shm
+                else: self._shm_front = shm
+            img = Image.open(io.BytesIO(jpeg_bytes)).convert("RGB").resize((W, H), Image.BILINEAR)
+            arr = np.asarray(img)[::-1, :, ::-1]  # flip vertically (bottom-up) & RGB->BGR24
+            if is_back:
+                self._shm_seq_b += 1
+                seq = self._shm_seq_b
+            else:
+                self._shm_seq_f += 1
+                seq = self._shm_seq_f
+            hdr = struct.pack("<IIII", 0x53594E43, W, H, seq)
+            shm.seek(0)
+            shm.write(hdr)
+            shm.write(arr.tobytes())
+        except Exception:
+            pass
+
     def _ensure_vcam(self, width: int, height: int):
         if not (HAS_VCAM and HAS_IMG):
             return
@@ -148,10 +186,20 @@ class SyncoraAVBridge:
         self.last_frame_ts = now
         self.cam_active = True
         self.latest_jpeg = jpeg_bytes
+        if self.cam_facing == "back":
+            self.latest_back_jpeg = jpeg_bytes
+            self.last_back_ts = now
+        else:
+            self.latest_front_jpeg = jpeg_bytes
+            self.last_front_ts = now
         self.frame_count += 1
         self._frame_event.set()
         self._frame_event.clear()
 
+        # Feed Native C++ SyncoraVirtualCam.dll via Windows Shared Memory (ZERO OBS needed!)
+        if HAS_IMG and sys.platform == "win32":
+            self._write_shm_frame(jpeg_bytes, is_back=(self.cam_facing == "back"))
+        # Also feed pyvirtualcam if installed
         if HAS_VCAM and HAS_IMG:
             try:
                 img = Image.open(io.BytesIO(jpeg_bytes)).convert("RGB")
@@ -228,6 +276,8 @@ class SyncoraAVBridge:
 
     def stop_camera(self):
         self.cam_active = False
+        self.last_front_ts = 0.0
+        self.last_back_ts = 0.0
         self.cam_fps = 0.0
         if self._vcam is not None:
             try:

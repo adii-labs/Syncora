@@ -24,8 +24,8 @@ class PhoneScreenCapture(
     private val projection: MediaProjection,
     private val pcBaseUrl: String,
     private val token: String,
-    private val width: Int = 540,
-    private val height: Int = 960,
+    private val width: Int = 480,
+    private val height: Int = 854,
     private val densityDpi: Int = 160
 ) {
     private var virtualDisplay: VirtualDisplay? = null
@@ -60,7 +60,7 @@ class PhoneScreenCapture(
                     bmp.copyPixelsFromBuffer(plane.buffer)
                     val cropped = Bitmap.createBitmap(bmp, 0, 0, width, height)
                     val baos = ByteArrayOutputStream()
-                    cropped.compress(Bitmap.CompressFormat.JPEG, 60, baos)
+                    cropped.compress(Bitmap.CompressFormat.JPEG, 52, baos)
                     bmp.recycle()
                     cropped.recycle()
                     pushFrame(baos.toByteArray())
@@ -95,6 +95,7 @@ class PhoneScreenCapture(
                 connectTimeout = 1500
                 readTimeout = 1500
                 setRequestProperty("Content-Type", "image/jpeg")
+                setRequestProperty("Connection", "Keep-Alive")
                 setFixedLengthStreamingMode(jpeg.size)
             }
             conn.outputStream.use { os: OutputStream -> os.write(jpeg) }

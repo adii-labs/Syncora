@@ -5,6 +5,8 @@ import android.animation.ObjectAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -17,6 +19,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.Editable
@@ -96,7 +99,17 @@ class MainActivity : AppCompatActivity() {
     private var screenCapture: PhoneScreenCapture? = null
     private var avStreamer: CameraMicStreamer? = null
     private var pendingPermAction: String? = null
+    @Volatile private var lastClipText: String = ""
+    private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingUploadPcDir: String = ""
+
+    private val folderPickerLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val treeUri = res.data?.data ?: return@registerForActivityResult
+        val destDir = pendingUploadPcDir
+        if (destDir.isBlank() || currentPcBaseUrl.isBlank()) return@registerForActivityResult
+        uploadDocumentTree(treeUri, destDir)
+    }
 
     data class DiscoveredPC(val name: String, val ip: String, val port: Int)
 
@@ -138,7 +151,7 @@ class MainActivity : AppCompatActivity() {
             val proj = mpm.getMediaProjection(res.resultCode, res.data!!)
             if (proj != null) {
                 screenCapture?.stop()
-                screenCapture = PhoneScreenCapture(proj, currentPcBaseUrl, currentPcToken).apply { start(12) }
+                screenCapture = PhoneScreenCapture(proj, currentPcBaseUrl, currentPcToken).apply { start(18) }
                 Toast.makeText(this, "Phone Screen Share LIVE on PC", Toast.LENGTH_SHORT).show()
             }
         } else {
@@ -149,6 +162,27 @@ class MainActivity : AppCompatActivity() {
     inner class SyncoraNativeBridge {
         @JavascriptInterface fun getPhoneServerUrl(): String = SyncoraBridgeService.serverUrl
         @JavascriptInterface fun getPhoneServerToken(): String = SyncoraBridgeService.currentToken
+        @JavascriptInterface
+        fun setPhoneClipboard(text: String) {
+            if (text.isBlank() || text == lastClipText) return
+            lastClipText = text
+            runOnUiThread {
+                try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Syncora", text))
+                } catch (_: Exception) {}
+            }
+        }
+
+        @JavascriptInterface
+        fun pickFolderToUpload(destPcPath: String) {
+            runOnUiThread {
+                pendingUploadPcDir = destPcPath
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                folderPickerLauncher.launch(intent)
+            }
+        }
+
         @JavascriptInterface fun getDeviceName(): String = "${Build.MANUFACTURER} ${Build.MODEL}"
 
         @JavascriptInterface
@@ -259,6 +293,20 @@ class MainActivity : AppCompatActivity() {
         window.navigationBarColor = Color.parseColor("#090c14")
 
         startBridgeService()
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+                val txt = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() ?: ""
+                if (txt.isNotBlank() && txt != lastClipText) {
+                    lastClipText = txt
+                    val escaped = JSONObject.quote(txt)
+                    webView?.post {
+                        webView?.evaluateJavascript("window.onPhoneClipboardChanged && window.onPhoneClipboardChanged($escaped)", null)
+                    }
+                }
+            }
+            cm.addPrimaryClipChangedListener(clipListener!!)
+        } catch (_: Exception) {}
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -495,6 +543,21 @@ class MainActivity : AppCompatActivity() {
         ipRow.addView(ipInput)
         ipRow.addView(connectBtn)
         ipCard.addView(ipRow)
+        val usbBtn = Button(this).apply {
+            text = "USB Connect (No Wi-Fi • 127.0.0.1)"
+            isAllCaps = false
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#38bdf8"))
+            background = roundedBg("#112136", 12, "#1f3a5c", 1)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+            setOnClickListener { handleUsbConnectTap() }
+        }
+        ipCard.addView(usbBtn)
         root.addView(ipCard)
 
         // 3. CENTER: INLINE SQUARE QR SCANNER BOX (Camera OFF until tapped, stays Portrait Y-axis!)
@@ -604,8 +667,8 @@ class MainActivity : AppCompatActivity() {
         val bv = DecoratedBarcodeView(this).apply {
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             barcodeView.previewScalingStrategy = CenterCropStrategy()
-            scaleX = 1.85f
-            scaleY = 1.85f
+            scaleX = 2.5f
+            scaleY = 2.5f
             statusView?.visibility = View.GONE
             setOnClickListener { stopInlineQrScanner() }
         }
@@ -632,6 +695,83 @@ class MainActivity : AppCompatActivity() {
         }
         inlineScanner = null
         qrPlaceholder?.visibility = View.VISIBLE
+    }
+
+    private fun handleUsbConnectTap() {
+        val adbOn = try {
+            Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+        } catch (_: Exception) { false }
+
+        if (!adbOn) {
+            Toast.makeText(this, "Enable USB Debugging, then tap USB Connect again", Toast.LENGTH_LONG).show()
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+            } catch (_: Exception) {
+                try {
+                    Toast.makeText(this, "Tap Build Number 7 times to enable Developer Options", Toast.LENGTH_LONG).show()
+                    startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
+                } catch (_: Exception) {}
+            }
+            return
+        }
+        startApprovalPairing("http://127.0.0.1:8765", "ip")
+    }
+
+    private fun uploadDocumentTree(treeUri: Uri, destPcDir: String) {
+        Toast.makeText(this, "Uploading folder to PC...", Toast.LENGTH_SHORT).show()
+        ioExecutor.execute {
+            val filesToUpload = mutableListOf<Pair<Uri, String>>()
+            fun walk(parentDocId: String, prefix: String) {
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+                contentResolver.query(
+                    childrenUri,
+                    arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
+                    null, null, null
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val docId = c.getString(0) ?: continue
+                        val name = c.getString(1) ?: "file"
+                        val mime = c.getString(2) ?: ""
+                        val rel = if (prefix.isEmpty()) name else "$prefix/$name"
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            walk(docId, rel)
+                        } else {
+                            val fUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                            filesToUpload.add(fUri to rel)
+                        }
+                    }
+                }
+            }
+            try {
+                val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+                val rootName = rootId.substringAfterLast('/').substringAfterLast(':').ifBlank { "UploadedFolder" }
+                walk(rootId, rootName)
+            } catch (_: Exception) {}
+
+            var ok = 0
+            for ((u, rel) in filesToUpload) {
+                try {
+                    val fname = rel.substringAfterLast('/')
+                    val qPath = URLEncoder.encode(destPcDir, "UTF-8")
+                    val qName = URLEncoder.encode(fname, "UTF-8")
+                    val qRel  = URLEncoder.encode(rel, "UTF-8")
+                    val qTok  = URLEncoder.encode(currentPcToken, "UTF-8")
+                    val conn = (URL("$currentPcBaseUrl/api/files/upload?path=$qPath&filename=$qName&relpath=$qRel&token=$qTok").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"; doOutput = true; connectTimeout = 8000; readTimeout = 30000
+                        setChunkedStreamingMode(65536)
+                    }
+                    contentResolver.openInputStream(u)?.use { ins ->
+                        conn.outputStream.use { outs -> ins.copyTo(outs, 65536) }
+                    }
+                    if (conn.responseCode in 200..299) ok++
+                    conn.disconnect()
+                } catch (_: Exception) {}
+            }
+            runOnUiThread {
+                Toast.makeText(this, "Uploaded folder ($ok/${filesToUpload.size} files)!", Toast.LENGTH_LONG).show()
+                webView?.evaluateJavascript("loadFiles && loadFiles(curPath, true)", null)
+            }
+        }
     }
 
     private fun normalizeBaseUrl(raw: String): String {

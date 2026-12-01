@@ -472,9 +472,11 @@ class SyncoraServer:
                 if pmethod == "scan":
                     self.log_event(f"OTP sent to PC for {dev_name}", "connect")
                     await self.broadcast_dashboards({"type": "pair_otp", "req_id": req_id, "code": otp, "device_name": dev_name, "ip": peer_ip})
+                    self._notify_windows("Syncora Pairing Code", f"Enter code {otp} on {dev_name}")
                 else:
                     self.log_event(f"Connect request ({pmethod.upper()}) from {dev_name}", "connect")
                     await self.broadcast_dashboards({"type": "pair_request", "req_id": req_id, "method": pmethod, "device_name": dev_name, "ip": peer_ip})
+                    self._notify_windows("Syncora Connection Request", f"{dev_name} wants to connect — open Syncora Dashboard to approve.")
                 await self._send_json(writer, {"req_id": req_id, "status": rec["status"], "pc_name": self.pc_name})
                 await self._safe_close(writer)
                 return
@@ -795,7 +797,12 @@ class SyncoraServer:
                     await self._send_http(writer, "401 Unauthorized", "text/plain", b"Unauthorized")
                     await self._safe_close(writer)
                     return
-                await self._stream_event_mjpeg(writer, "syncoracam", lambda: self.av.latest_jpeg, lambda: self.av.wait_next_frame(1.2))
+                facing = (query.get("facing") or [""])[0].lower()
+                def _get_cam():
+                    if facing == "front": return self.av.latest_front_jpeg
+                    if facing == "back": return self.av.latest_back_jpeg
+                    return self.av.latest_jpeg
+                await self._stream_event_mjpeg(writer, "syncoracam", _get_cam, lambda: self.av.wait_next_frame(1.2))
                 await self._safe_close(writer)
                 return
 
@@ -867,6 +874,8 @@ class SyncoraServer:
 
             await self._send_http(writer, "404 Not Found", "text/plain", b"Not Found")
             await self._safe_close(writer)
+        except (asyncio.IncompleteReadError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            pass
         except Exception as exc:
             print(f"[Syncora HTTP Error] {exc}")
             traceback.print_exc()
@@ -1049,6 +1058,34 @@ class SyncoraServer:
             cur = self.engine.get_clipboard()
             self.last_clipboard = cur
             await client.send_json({"type": "clipboard_update", "text": cur, "source": "pc", "history": self.clipboard_history})
+
+    def _notify_windows(self, title: str, message: str):
+        """Show native Windows desktop notification + chime sound even when browser is minimized."""
+        if sys.platform != "win32":
+            return
+        def _run():
+            try:
+                import winsound
+                winsound.MessageBeep(winsound.MB_ICONASTERISK)
+            except Exception:
+                pass
+            try:
+                import subprocess
+                safe_t = title.replace("'", " ")
+                safe_m = message.replace("'", " ")
+                ps = (
+                    "Add-Type -AssemblyName System.Windows.Forms;"
+                    "$n = New-Object System.Windows.Forms.NotifyIcon;"
+                    "$n.Icon = [System.Drawing.SystemIcons]::Information;"
+                    "$n.Visible = $true;"
+                    f"$n.ShowBalloonTip(7000, '{safe_t}', '{safe_m}', [System.Windows.Forms.ToolTipIcon]::Info);"
+                    "Start-Sleep -Seconds 8; $n.Dispose()"
+                )
+                subprocess.Popen(["powershell", "-WindowStyle", "Hidden", "-NoProfile", "-Command", ps],
+                                 creationflags=0x08000000)
+            except Exception:
+                pass
+        threading.Thread(target=_run, daemon=True).start()
 
     async def _check_focus_after_click(self, client: WebSocketClient):
         await asyncio.sleep(0.09)

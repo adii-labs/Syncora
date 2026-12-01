@@ -1,0 +1,28 @@
+name: Build Windows Virtual Camera DLL
+
+on:
+  push:
+    paths:
+      - 'drivers/syncora-vcam/**'
+      - '.github/workflows/build-windows-vcam.yml'
+  workflow_dispatch:
+
+jobs:
+  build-vcam:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile SyncoraVirtualCam.dll (x64)
+        working-directory: drivers/syncora-vcam
+        shell: cmd
+        run: |
+          cl /LD /O2 /EHsc /DUNICODE /D_UNICODE SyncoraVirtualCam.cpp SyncoraVirtualCam.def ole32.lib oleaut32.lib uuid.lib advapi32.lib strmiids.lib /Fe:SyncoraVirtualCam.dll
+      - name: Upload SyncoraVirtualCam.dll Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SyncoraVirtualCam-x64-DLL
+          path: drivers/syncora-vcam/SyncoraVirtualCam.dll

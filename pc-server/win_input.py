@@ -210,9 +210,9 @@ class SyncoraInputEngine:
         vk = VK_MAP.get(k)
         if not vk or not IS_WINDOWS:
             return
-        flags = KEYEVENTF_KEYUP if state.lower() == "up" else 0
+        flags = (KEYEVENTF_KEYUP if state.lower() == "up" else 0) | (KEYEVENTF_EXTENDEDKEY if vk in EXTENDED_VKS else 0)
         inp = INPUT(type=INPUT_KEYBOARD)
-        inp.union.ki = KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0)
+        inp.ki = KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0)
         self._send_inputs([inp])
 
     def press_hotkey(self, combo: str):
@@ -240,8 +240,8 @@ class SyncoraInputEngine:
             ch = text.lower()
             if IS_WINDOWS and ("a" <= ch <= "z" or "0" <= ch <= "9"):
                 vk = ord(ch.upper())
-                d = INPUT(type=INPUT_KEYBOARD); d.union.ki = KEYBDINPUT(wVk=vk, wScan=0, dwFlags=0, time=0, dwExtraInfo=0)
-                u = INPUT(type=INPUT_KEYBOARD); u.union.ki = KEYBDINPUT(wVk=vk, wScan=0, dwFlags=KEYEVENTF_KEYUP, time=0, dwExtraInfo=0)
+                d = INPUT(type=INPUT_KEYBOARD); d.ki = KEYBDINPUT(wVk=vk, wScan=0, dwFlags=0, time=0, dwExtraInfo=0)
+                u = INPUT(type=INPUT_KEYBOARD); u.ki = KEYBDINPUT(wVk=vk, wScan=0, dwFlags=KEYEVENTF_KEYUP, time=0, dwExtraInfo=0)
                 self._send_inputs([d, u])
                 return
         # If Shift is held, apply uppercase to typed text (KEYEVENTF_UNICODE ignores hardware Shift)
