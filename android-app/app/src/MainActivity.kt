@@ -1198,8 +1198,18 @@ class MainActivity : AppCompatActivity() {
             val text = if (stream != null) BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() } else ""
             conn.disconnect()
             if (text.isBlank()) { lastHttpError = "Empty HTTP $code"; return null }
+            val trimmed = text.trim()
+            if (!trimmed.startsWith("{")) {
+                lastHttpError = "HTTP $code: ${trimmed.take(140)}"
+                return null
+            }
+            val obj = JSONObject(trimmed)
+            if (obj.has("error") && !obj.has("req_id") && !obj.optBoolean("ok", false)) {
+                lastHttpError = obj.optString("error")
+                return null
+            }
             lastHttpError = ""
-            JSONObject(text)
+            obj
         } catch (e: Exception) {
             lastHttpError = "${e.javaClass.simpleName}: ${e.message ?: "error"}"
             null
