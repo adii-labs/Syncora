@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
 #include <thread>
 
 // Unique CLSIDs for Syncora Front Camera & Syncora Back Camera
@@ -397,7 +398,7 @@ static HRESULT RegisterOneCamera(REFCLSID clsid, const wchar_t* friendlyName, co
     LPOLESTR clsidStr = nullptr;
     StringFromCLSID(clsid, &clsidStr);
     wchar_t keyPath[256];
-    wsprintfW(keyPath, L"CLSID\\%s", clsidStr);
+    swprintf_s(keyPath, 256, L"CLSID\\%s", clsidStr);
     HKEY hKey = nullptr;
     if (RegCreateKeyExW(HKEY_CLASSES_ROOT, keyPath, 0, nullptr, 0, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
         RegSetValueExW(hKey, nullptr, 0, REG_SZ, (BYTE*)friendlyName, (DWORD)((wcslen(friendlyName) + 1) * sizeof(wchar_t)));
