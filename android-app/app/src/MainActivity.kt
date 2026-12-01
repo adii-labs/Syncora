@@ -887,7 +887,7 @@ class MainActivity : AppCompatActivity() {
             val res = httpPostJson("$baseUrl/api/pair/request", req.toString())
             runOnUiThread {
                 val reqId = res?.optString("req_id", "") ?: ""
-                if (reqId.isBlank()) showConnectionFailed("Could not reach ${pc.name}")
+                if (reqId.isBlank()) showConnectionFailed("Could not reach ${pc.name}\n$lastHttpError")
                 else showTelegramOtpDialog(baseUrl, pc.name, reqId)
             }
         }
@@ -1028,7 +1028,7 @@ class MainActivity : AppCompatActivity() {
             val res = httpPostJson("$baseUrl/api/pair/request", req.toString())
             val reqId = res?.optString("req_id", "") ?: ""
             if (reqId.isBlank()) {
-                runOnUiThread { pendingDialog?.dismiss(); showConnectionFailed("Could not reach PC at $baseUrl") }
+                runOnUiThread { pendingDialog?.dismiss(); showConnectionFailed("Could not reach PC at $baseUrl\n$lastHttpError") }
                 return@execute
             }
             val deadline = System.currentTimeMillis() + 45_000L
@@ -1177,28 +1177,49 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    @Volatile private var lastHttpError: String = ""
+
     private fun httpPostJson(urlStr: String, jsonBody: String): JSONObject? {
         return try {
+            val bodyBytes = jsonBody.toByteArray(Charsets.UTF_8)
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"; connectTimeout = 4000; readTimeout = 4000; doOutput = true
-                setRequestProperty("Content-Type", "application/json")
+                requestMethod = "POST"
+                connectTimeout = 6000
+                readTimeout = 6000
+                doOutput = true
+                useCaches = false
+                setFixedLengthStreamingMode(bodyBytes.size)
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Connection", "close")
             }
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(jsonBody) }
-            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-            val text = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            conn.outputStream.use { it.write(bodyBytes) }
+            val code = conn.responseCode
+            val stream = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            val text = if (stream != null) BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() } else ""
             conn.disconnect()
+            if (text.isBlank()) { lastHttpError = "Empty HTTP $code"; return null }
+            lastHttpError = ""
             JSONObject(text)
-        } catch (_: Exception) { null }
+        } catch (e: Exception) {
+            lastHttpError = "${e.javaClass.simpleName}: ${e.message ?: "error"}"
+            null
+        }
     }
 
     private fun httpGetJson(urlStr: String): JSONObject? {
         return try {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"; connectTimeout = 4000; readTimeout = 4000
+                requestMethod = "GET"
+                connectTimeout = 6000
+                readTimeout = 6000
+                useCaches = false
+                setRequestProperty("Connection", "close")
             }
-            val text = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = if (stream != null) BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() } else ""
             conn.disconnect()
-            JSONObject(text)
+            if (text.isBlank()) null else JSONObject(text)
         } catch (_: Exception) { null }
     }
 
