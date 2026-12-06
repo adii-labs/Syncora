@@ -90,8 +90,8 @@ class SyncoraAVBridge:
             "cam_live": cam_live,
             "cam_active": cam_live,
             "cam_facing": self.cam_facing,
-            "front_live": self.cam_active and (now - self.last_front_ts < 4.0) and bool(self.latest_front_jpeg),
-            "back_live": self.cam_active and (now - self.last_back_ts < 4.0) and bool(self.latest_back_jpeg),
+            "front_live": (now - self.last_front_ts < 4.0) and bool(self.latest_front_jpeg),
+            "back_live": (now - self.last_back_ts < 4.0) and bool(self.latest_back_jpeg),
             "mic_live": mic_live,
             "mic_active": mic_live,
             "mic_monitor": self.mic_monitor,
@@ -274,10 +274,25 @@ class SyncoraAVBridge:
                         pass
         return self.mic_level
 
-    def stop_camera(self):
+    def stop_camera(self, facing: str = "all"):
+        f_low = (facing or "all").lower()
+        if f_low == "front":
+            self.last_front_ts = 0.0
+            self.latest_front_jpeg = b""
+            if time.time() - self.last_back_ts >= 4.0:
+                self.cam_active = False
+            return
+        if f_low == "back":
+            self.last_back_ts = 0.0
+            self.latest_back_jpeg = b""
+            if time.time() - self.last_front_ts >= 4.0:
+                self.cam_active = False
+            return
         self.cam_active = False
         self.last_front_ts = 0.0
         self.last_back_ts = 0.0
+        self.latest_front_jpeg = b""
+        self.latest_back_jpeg = b""
         self.cam_fps = 0.0
         if self._vcam is not None:
             try:

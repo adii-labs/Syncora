@@ -23,6 +23,7 @@ import mimetypes
 import secrets
 import socket
 import struct
+import sys
 import threading
 import time
 import traceback
@@ -34,7 +35,9 @@ from av_bridge import SyncoraAVBridge
 from file_manager import SyncoraFileManager
 from qr_svg import make_qr_svg
 from screen_stream import HAS_PIL, capture_screen_jpeg, list_monitors
+from phone_ftp_bridge import PhoneFTPBridge, open_in_file_explorer
 from win_input import SyncoraInputEngine
+from win_popup import SyncoraWinNotifier
 
 WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 DISCOVERY_PORT = 8767
@@ -134,6 +137,26 @@ class WebSocketClient:
             except Exception:
                 self.closed = True
 
+    async def send_binary(self, payload: bytes):
+        if self.closed or not payload:
+            return
+        header = bytearray([0x82])
+        length = len(payload)
+        if length < 126:
+            header.append(length)
+        elif length < 65536:
+            header.append(126)
+            header.extend(struct.pack("!H", length))
+        else:
+            header.append(127)
+            header.extend(struct.pack("!Q", length))
+        async with self._write_lock:
+            try:
+                self.writer.write(bytes(header) + payload)
+                await self.writer.drain()
+            except Exception:
+                self.closed = True
+
     async def send_json(self, obj: dict):
         await self.send_text(json.dumps(obj, ensure_ascii=False))
 
@@ -199,6 +222,8 @@ class SyncoraServer:
         self.engine = SyncoraInputEngine()
         self.files = SyncoraFileManager(REPO_ROOT)
         self.av = SyncoraAVBridge()
+        self.notifier = SyncoraWinNotifier()
+        self.ftp_bridge = PhoneFTPBridge(port=2121)
 
         # Pairing requests: req_id -> {method, device_name, ip, status, otp, created}
         self.pair_requests: dict[str, dict] = {}
@@ -306,6 +331,11 @@ class SyncoraServer:
         except Exception:
             pass
         try:
+            if writer.can_write_eof():
+                writer.write_eof()
+        except Exception:
+            pass
+        try:
             writer.close()
             await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
         except Exception:
@@ -399,9 +429,9 @@ class SyncoraServer:
 
     async def _receive_stream_upload(self, reader: asyncio.StreamReader, content_length: int, dest: Path) -> int:
         written = 0
-        with open(dest, "wb", buffering=1048576) as f:
+        with open(dest, "wb", buffering=2097152) as f:
             while written < content_length:
-                chunk = await reader.read(min(524288, content_length - written))
+                chunk = await reader.read(min(1048576, content_length - written))
                 if not chunk:
                     break
                 f.write(chunk)
@@ -409,6 +439,12 @@ class SyncoraServer:
         return written
 
     async def handle_connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        try:
+            raw_sock = writer.get_extra_info("socket")
+            if raw_sock is not None:
+                raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
         peer = writer.get_extra_info("peername")
         peer_ip = peer[0] if peer else "unknown"
         try:
@@ -469,14 +505,24 @@ class SyncoraServer:
                     "otp": otp, "created": time.time(),
                 }
                 self.pair_requests[req_id] = rec
-                if pmethod == "scan":
-                    self.log_event(f"OTP sent to PC for {dev_name}", "connect")
-                    await self.broadcast_dashboards({"type": "pair_otp", "req_id": req_id, "code": otp, "device_name": dev_name, "ip": peer_ip})
-                    self._notify_windows("Syncora Pairing Code", f"Enter code {otp} on {dev_name}")
-                else:
-                    self.log_event(f"Connect request ({pmethod.upper()}) from {dev_name}", "connect")
-                    await self.broadcast_dashboards({"type": "pair_request", "req_id": req_id, "method": pmethod, "device_name": dev_name, "ip": peer_ip})
-                    self._notify_windows("Syncora Connection Request", f"{dev_name} wants to connect — open Syncora Dashboard to approve.")
+                try:
+                    if pmethod == "scan":
+                        self.log_event(f"OTP sent for {dev_name}: {otp}", "connect")
+                        print(f"[Syncora OTP] Enter {otp} on {dev_name}")
+                        def _on_otp_dismiss(rid=req_id):
+                            r = self.pair_requests.get(rid)
+                            if r and r.get("status") == "otp_pending":
+                                r["status"] = "rejected"
+                        self.notifier.show_otp_code(req_id, dev_name, otp, _on_otp_dismiss)
+                    else:
+                        self.log_event(f"Connect request ({pmethod.upper()}) from {dev_name}", "connect")
+                        def _on_pair_res(approved: bool, rid=req_id):
+                            r = self.pair_requests.get(rid)
+                            if r and r.get("status") == "pending":
+                                r["status"] = "approved" if approved else "rejected"
+                        self.notifier.show_pair_request(req_id, dev_name, peer_ip, pmethod, _on_pair_res)
+                except Exception as notify_exc:
+                    print(f"[Syncora Pair Notify Warning] {notify_exc}")
                 await self._send_json(writer, {"req_id": req_id, "status": rec["status"], "pc_name": self.pc_name})
                 await self._safe_close(writer)
                 return
@@ -506,6 +552,7 @@ class SyncoraServer:
                 rec = self.pair_requests.get(req_id)
                 if rec:
                     rec["status"] = "approved" if approve else "rejected"
+                    self.notifier.close_popup(req_id)
                     self.log_event(f"Connection {'approved' if approve else 'cancelled'} for {rec['device_name']}", "connect")
                 await self._send_json(writer, {"ok": True, "status": rec["status"] if rec else "not_found"})
                 await self._safe_close(writer)
@@ -519,7 +566,7 @@ class SyncoraServer:
                 rec = self.pair_requests.get(req_id)
                 if rec and rec["method"] == "scan" and secrets.compare_digest(code, rec["otp"]):
                     rec["status"] = "approved"
-                    await self.broadcast_dashboards({"type": "pair_otp_done", "req_id": req_id})
+                    self.notifier.close_popup(req_id)
                     await self._send_json(writer, {"ok": True, "token": self.token, "pc_name": self.pc_name})
                 else:
                     await self._send_json(writer, {"ok": False, "error": "Invalid code"}, "401 Unauthorized")
@@ -613,6 +660,63 @@ class SyncoraServer:
                 await self._safe_close(writer)
                 return
 
+            if path == "/api/files/tree":
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_json(writer, {"error": "Unauthorized"}, "401 Unauthorized")
+                    await self._safe_close(writer)
+                    return
+                try:
+                    tree = await asyncio.to_thread(self.files.list_tree, (query.get("path") or [""])[0])
+                    await self._send_json(writer, tree)
+                except Exception as e:
+                    await self._send_json(writer, {"ok": False, "error": str(e)}, "400 Bad Request")
+                await self._safe_close(writer)
+                return
+
+            if path == "/api/phone/disconnect" and method == "POST":
+                if not self._is_local(peer_ip):
+                    await self._send_json(writer, {"error": "Local PC Dashboard only"}, "403 Forbidden")
+                    await self._safe_close(writer)
+                    return
+                body = await reader.readexactly(content_length) if content_length > 0 else b"{}"
+                data = json.loads(body.decode("utf-8") or "{}")
+                cid_target = str(data.get("id", ""))
+                kicked = 0
+                for cid, c in list(self.clients.items()):
+                    if c.role in ("phone", "screen") and (not cid_target or cid == cid_target):
+                        try:
+                            await c.send_json({"type": "force_disconnect", "reason": "Disconnected from PC"})
+                        except Exception:
+                            pass
+                        c.closed = True
+                        try:
+                            c.writer.close()
+                        except Exception:
+                            pass
+                        self.clients.pop(cid, None)
+                        kicked += 1
+                self.ftp_bridge.clear_target()
+                await self.notify_device_list()
+                await self._send_json(writer, {"ok": True, "disconnected": kicked})
+                await self._safe_close(writer)
+                return
+
+            if path == "/api/phone/open-explorer" and method == "POST":
+                if not self._is_local(peer_ip):
+                    await self._send_json(writer, {"error": "Local PC Dashboard only"}, "403 Forbidden")
+                    await self._safe_close(writer)
+                    return
+                phones = self.get_connected_phones()
+                native_p = next((p for p in phones if p.get("phone_server_url")), None)
+                if not native_p:
+                    await self._send_json(writer, {"ok": False, "error": "No Android app connected"}, "400 Bad Request")
+                else:
+                    self.ftp_bridge.set_target(native_p["phone_server_url"], native_p.get("phone_server_token", ""), native_p["name"])
+                    opened = open_in_file_explorer(native_p["name"], self.ftp_bridge.port)
+                    await self._send_json(writer, {"ok": True, "opened": opened, "ftp_url": f"ftp://127.0.0.1:{self.ftp_bridge.port}/"})
+                await self._safe_close(writer)
+                return
+
             if path == "/api/files/text":
                 if not self._is_authorized(query, peer_ip, allow_local=True):
                     await self._send_json(writer, {"error": "Unauthorized"}, "401 Unauthorized")
@@ -677,21 +781,17 @@ class SyncoraServer:
                 await self._safe_close(writer)
                 return
 
-            if path in ("/api/files/upload", "/api/cast/phone-media") and method == "POST":
+            if path == "/api/files/upload" and method == "POST":
                 if not self._is_authorized(query, peer_ip, allow_local=True):
                     await self._send_json(writer, {"error": "Unauthorized"}, "401 Unauthorized")
                     await self._safe_close(writer)
                     return
-                is_cast = (path == "/api/cast/phone-media")
                 req_path = (query.get("path") or [""])[0]
                 fname = urllib.parse.unquote((query.get("filename") or [headers.get("x-filename", "upload.bin")])[0])
                 try:
                     relpath = urllib.parse.unquote((query.get("relpath") or [""])[0])
-                    dest = self.files.get_upload_destination(req_path, fname, for_cast=is_cast, relpath=relpath)
+                    dest = self.files.get_upload_destination(req_path, fname, for_cast=False, relpath=relpath)
                     written = await self._receive_stream_upload(reader, content_length, dest)
-                    if is_cast:
-                        stream_url = f"/api/files/stream?path={urllib.parse.quote(str(dest))}&cast=1"
-                        await self.broadcast_dashboards({"type": "cast_media", "name": dest.name, "url": stream_url, "mime": self.files.guess_mime(dest)})
                     await self._send_json(writer, {"ok": True, "path": str(dest), "name": dest.name, "bytes": written})
                 except Exception as e:
                     await self._send_json(writer, {"ok": False, "error": str(e)}, "400 Bad Request")
@@ -711,6 +811,19 @@ class SyncoraServer:
                 self._mirror_event.set(); self._mirror_event.clear()
                 if not was_live:
                     await self.broadcast_dashboards({"type": "phone_mirror_status", "live": True})
+                await self._send_json(writer, {"ok": True})
+                await self._safe_close(writer)
+                return
+
+            if path == "/api/phone-mirror/audio" and method == "POST":
+                if not self._is_authorized(query, peer_ip, allow_local=True):
+                    await self._send_http(writer, "401 Unauthorized", "text/plain", b"Unauthorized")
+                    await self._safe_close(writer)
+                    return
+                sr = int((query.get("sr") or ["22050"])[0])
+                body = await reader.readexactly(content_length) if content_length > 0 else b""
+                if body:
+                    await self.broadcast_dashboards({"type": "phone_mirror_audio", "sr": sr, "pcm": base64.b64encode(body).decode("ascii")})
                 await self._send_json(writer, {"ok": True})
                 await self._safe_close(writer)
                 return
@@ -769,10 +882,12 @@ class SyncoraServer:
                     await self._safe_close(writer)
                     return
                 body = await reader.readexactly(content_length) if content_length > 0 else b""
-                was_live = self.av.cam_active
-                self.av.push_camera_frame(body, facing=(query.get("facing") or [""])[0])
-                if not was_live:
-                    await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
+                fc = (query.get("facing") or ["front"])[0].lower()
+                prev_st = self.av.get_status()
+                self.av.push_camera_frame(body, facing=fc)
+                cur_st = self.av.get_status()
+                if prev_st["front_live"] != cur_st["front_live"] or prev_st["back_live"] != cur_st["back_live"]:
+                    await self.broadcast_dashboards({"type": "av_status", "status": cur_st})
                 await self._send_json(writer, {"ok": True, "frames": self.av.frame_count})
                 await self._safe_close(writer)
                 return
@@ -880,7 +995,7 @@ class SyncoraServer:
             print(f"[Syncora HTTP Error] {exc}")
             traceback.print_exc()
             try:
-                await self._send_http(writer, "500 Internal Server Error", "text/plain; charset=utf-8", f"Syncora Error: {exc}".encode())
+                await self._send_json(writer, {"error": f"Syncora Error: {exc}"}, "500 Internal Server Error")
             except Exception:
                 pass
             await self._safe_close(writer)
@@ -890,8 +1005,37 @@ class SyncoraServer:
         client = WebSocketClient(reader, writer, cid, role, peer_ip)
         self.clients[cid] = client
 
+        if role == "screen":
+            # Dedicated binary JPEG screen socket — closes immediately when user exits Screen tab!
+            try:
+                while not client.closed:
+                    raw = await client.recv_message()
+                    if raw is None:
+                        break
+                    try:
+                        m = json.loads(raw)
+                    except json.JSONDecodeError:
+                        continue
+                    if m.get("type") == "screen_req":
+                        mon = max(0, int(m.get("monitor", 1)) - 1)
+                        q = int(m.get("q", 78))
+                        mw = int(m.get("w", 1440))
+                        jpeg = await asyncio.to_thread(capture_screen_jpeg, mw, q, mon)
+                        if jpeg:
+                            await client.send_binary(jpeg)
+            finally:
+                self.clients.pop(cid, None)
+                await self._safe_close(writer)
+            return
+
         if role == "phone":
+            # Remove any stale previous socket from the same IP so device list stays clean
+            for old_id, old_c in list(self.clients.items()):
+                if old_id != cid and old_c.role == "phone" and old_c.ip == peer_ip:
+                    old_c.closed = True
+                    self.clients.pop(old_id, None)
             self.log_event(f"Phone connected ({peer_ip})", "connect")
+            self.notifier.show_toast("Phone Connected", f"Device at {peer_ip} is now connected.", "#34d399")
             await self.notify_device_list()
             await client.send_json({
                 "type": "welcome", "hostname": self.pc_name,
@@ -909,7 +1053,12 @@ class SyncoraServer:
 
         try:
             while not client.closed:
-                raw = await client.recv_message()
+                try:
+                    raw = await asyncio.wait_for(client.recv_message(), timeout=35.0)
+                except asyncio.TimeoutError:
+                    if role == "phone":
+                        break
+                    continue
                 if raw is None:
                     break
                 try:
@@ -928,6 +1077,8 @@ class SyncoraServer:
                 self.av.stop_mic()
                 await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
                 self.log_event(f"Phone disconnected ({client.device_name})", "disconnect")
+                self.ftp_bridge.clear_target()
+                self.notifier.show_toast("Phone Disconnected", f"{client.device_name} disconnected.", "#f87171")
                 await self.notify_device_list()
 
     async def dispatch_ws_message(self, client: WebSocketClient, msg: dict):
@@ -935,7 +1086,7 @@ class SyncoraServer:
         if mtype == "ping":
             await client.send_json({"type": "pong", "t": msg.get("t", 0)})
             return
-        if mtype in ("phone_control", "av_cmd") and client.role == "dashboard":
+        if mtype == "av_cmd" and client.role == "dashboard":
             await self.broadcast_phones(msg)
             return
         if mtype == "screen_req":
@@ -951,6 +1102,7 @@ class SyncoraServer:
             if msg.get("phone_server_url"):
                 client.phone_server_url = str(msg["phone_server_url"])[:120]
                 client.phone_server_token = str(msg.get("phone_server_token", ""))[:80]
+                self.ftp_bridge.set_target(client.phone_server_url, client.phone_server_token, client.device_name)
             await self.notify_device_list()
             return
         if mtype == "cam_frame":
@@ -1004,8 +1156,13 @@ class SyncoraServer:
                 self._audio_stop.set()
             return
         if mtype == "av_stop":
-            if msg.get("target") in ("cam", "all"):
-                self.av.stop_camera()
+            tgt = msg.get("target", "")
+            if tgt == "cam_front":
+                self.av.stop_camera("front")
+            elif tgt == "cam_back":
+                self.av.stop_camera("back")
+            elif tgt in ("cam", "all"):
+                self.av.stop_camera("all")
             if msg.get("target") in ("mic", "all"):
                 self.av.stop_mic()
             await self.broadcast_dashboards({"type": "av_status", "status": self.av.get_status()})
@@ -1058,34 +1215,6 @@ class SyncoraServer:
             cur = self.engine.get_clipboard()
             self.last_clipboard = cur
             await client.send_json({"type": "clipboard_update", "text": cur, "source": "pc", "history": self.clipboard_history})
-
-    def _notify_windows(self, title: str, message: str):
-        """Show native Windows desktop notification + chime sound even when browser is minimized."""
-        if sys.platform != "win32":
-            return
-        def _run():
-            try:
-                import winsound
-                winsound.MessageBeep(winsound.MB_ICONASTERISK)
-            except Exception:
-                pass
-            try:
-                import subprocess
-                safe_t = title.replace("'", " ")
-                safe_m = message.replace("'", " ")
-                ps = (
-                    "Add-Type -AssemblyName System.Windows.Forms;"
-                    "$n = New-Object System.Windows.Forms.NotifyIcon;"
-                    "$n.Icon = [System.Drawing.SystemIcons]::Information;"
-                    "$n.Visible = $true;"
-                    f"$n.ShowBalloonTip(7000, '{safe_t}', '{safe_m}', [System.Windows.Forms.ToolTipIcon]::Info);"
-                    "Start-Sleep -Seconds 8; $n.Dispose()"
-                )
-                subprocess.Popen(["powershell", "-WindowStyle", "Hidden", "-NoProfile", "-Command", ps],
-                                 creationflags=0x08000000)
-            except Exception:
-                pass
-        threading.Thread(target=_run, daemon=True).start()
 
     async def _check_focus_after_click(self, client: WebSocketClient):
         await asyncio.sleep(0.09)
@@ -1208,6 +1337,7 @@ class SyncoraServer:
         loop = asyncio.get_running_loop()
         self._server = await asyncio.start_server(self.handle_connection, self.host, self.port)
         self._clip_task = asyncio.create_task(self.clipboard_watcher())
+        self.ftp_bridge.start()
         try:
             self._udp_transport, _ = await loop.create_datagram_endpoint(
                 lambda: DiscoveryProtocol(self),

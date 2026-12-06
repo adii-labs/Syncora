@@ -15,10 +15,9 @@ import java.net.URLEncoder
 import java.util.concurrent.Executors
 
 /**
- * Syncora Phase 3 — Embedded Phone Storage HTTP & Range Streaming Server (Port 8766)
- * Exposes Android internal storage (/storage/emulated/0) securely over local LAN
- * with CORS enabled so the Syncora PC Dashboard can browse, upload, download,
- * and stream Phone movies directly on PC without copying.
+ * Syncora v1.0.0 — Fast Embedded Phone Storage Server (Port 8766)
+ * Backs the Windows File Explorer FTP bridge with full Browse, Download,
+ * Upload, New Folder, Rename, and Delete over local LAN (256 KB buffers).
  */
 class PhoneFileServer(
     private val port: Int = 8766,
@@ -37,10 +36,10 @@ class PhoneFileServer(
                 serverSocket = ServerSocket(port)
                 while (running) {
                     val client = serverSocket?.accept() ?: break
+                    client.tcpNoDelay = true
                     pool.execute { handleClient(client) }
                 }
-            } catch (_: Exception) {
-            }
+            } catch (_: Exception) {}
         }
     }
 
@@ -52,8 +51,8 @@ class PhoneFileServer(
 
     private fun handleClient(socket: Socket) {
         socket.use { s ->
-            s.soTimeout = 15000
-            val input = BufferedInputStream(s.getInputStream())
+            s.soTimeout = 30000
+            val input = BufferedInputStream(s.getInputStream(), 262144)
             val out = s.getOutputStream()
 
             val requestLine = readLine(input) ?: return
@@ -67,12 +66,9 @@ class PhoneFileServer(
                 val line = readLine(input) ?: break
                 if (line.isEmpty()) break
                 val idx = line.indexOf(':')
-                if (idx > 0) {
-                    headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
-                }
+                if (idx > 0) headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
             }
 
-            // Handle CORS preflight
             if (method == "OPTIONS") {
                 sendSimple(out, "204 No Content", "text/plain", ByteArray(0))
                 return
@@ -95,6 +91,9 @@ class PhoneFileServer(
                     val contentLen = headers["content-length"]?.toLongOrNull() ?: 0L
                     handleUpload(input, out, query["path"] ?: "", query["filename"] ?: "upload.bin", contentLen)
                 }
+                "/api/mkdir" -> if (method == "POST") handleMkdir(out, query["path"] ?: "", query["name"] ?: "New Folder")
+                "/api/rename" -> if (method == "POST") handleRename(out, query["path"] ?: "", query["new_name"] ?: "")
+                "/api/delete" -> if (method == "POST") handleDelete(out, query["path"] ?: "")
                 else -> sendSimple(out, "404 Not Found", "text/plain", "Not Found".toByteArray())
             }
         }
@@ -108,18 +107,22 @@ class PhoneFileServer(
         return target
     }
 
+    private fun safeName(raw: String): String =
+        File(raw).name.replace(Regex("""[<>:"/\\|?*]"""), "_").ifBlank { "item" }
+
     private fun handleList(out: OutputStream, reqPath: String) {
         try {
             val dir = resolveSafe(reqPath)
             val arr = JSONArray()
             val children = dir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
-            for (f in children.take(500)) {
+            for (f in children.take(800)) {
                 if (f.name.startsWith(".")) continue
                 val obj = JSONObject()
                 obj.put("name", f.name)
                 obj.put("path", f.canonicalPath)
                 obj.put("is_dir", f.isDirectory)
                 obj.put("size", if (f.isDirectory) 0L else f.length())
+                obj.put("mtime", f.lastModified() / 1000L)
                 arr.put(obj)
             }
             val resp = JSONObject()
@@ -128,7 +131,43 @@ class PhoneFileServer(
             resp.put("items", arr)
             sendSimple(out, "200 OK", "application/json; charset=utf-8", resp.toString().toByteArray(Charsets.UTF_8))
         } catch (e: Exception) {
-            sendSimple(out, "403 Forbidden", "application/json", """{"error":"${e.message}"}""".toByteArray())
+            sendSimple(out, "403 Forbidden", "application/json", """{"error":${JSONObject.quote(e.message ?: "error")}}""".toByteArray())
+        }
+    }
+
+    private fun handleMkdir(out: OutputStream, reqPath: String, name: String) {
+        try {
+            val dir = resolveSafe(reqPath)
+            val created = File(dir, safeName(name)).canonicalFile
+            if (!created.path.startsWith(rootDir.path)) throw SecurityException("Denied")
+            val ok = created.exists() || created.mkdirs()
+            sendSimple(out, "200 OK", "application/json", """{"ok":$ok}""".toByteArray())
+        } catch (e: Exception) {
+            sendSimple(out, "400 Bad Request", "application/json", """{"ok":false}""".toByteArray())
+        }
+    }
+
+    private fun handleRename(out: OutputStream, reqPath: String, newName: String) {
+        try {
+            val src = resolveSafe(reqPath)
+            if (src == rootDir || !src.exists() || newName.isBlank()) throw IllegalArgumentException("Invalid")
+            val dst = File(src.parentFile, safeName(newName)).canonicalFile
+            if (!dst.path.startsWith(rootDir.path)) throw SecurityException("Denied")
+            val ok = src.renameTo(dst)
+            sendSimple(out, "200 OK", "application/json", """{"ok":$ok}""".toByteArray())
+        } catch (_: Exception) {
+            sendSimple(out, "400 Bad Request", "application/json", """{"ok":false}""".toByteArray())
+        }
+    }
+
+    private fun handleDelete(out: OutputStream, reqPath: String) {
+        try {
+            val target = resolveSafe(reqPath)
+            if (target == rootDir || !target.exists()) throw IllegalArgumentException("Invalid")
+            val ok = if (target.isDirectory) target.deleteRecursively() else target.delete()
+            sendSimple(out, "200 OK", "application/json", """{"ok":$ok}""".toByteArray())
+        } catch (_: Exception) {
+            sendSimple(out, "400 Bad Request", "application/json", """{"ok":false}""".toByteArray())
         }
     }
 
@@ -171,7 +210,7 @@ class PhoneFileServer(
 
             FileInputStream(file).use { fis ->
                 fis.skip(start)
-                val buf = ByteArray(65536)
+                val buf = ByteArray(262144)
                 var rem = length
                 while (rem > 0) {
                     val n = fis.read(buf, 0, minOf(buf.size.toLong(), rem).toInt())
@@ -189,10 +228,10 @@ class PhoneFileServer(
     private fun handleUpload(input: BufferedInputStream, out: OutputStream, reqPath: String, filename: String, contentLen: Long) {
         try {
             val dir = resolveSafe(reqPath)
-            val safeName = File(filename).name.replace(Regex("""[<>:"/\\|?*]"""), "_")
-            val dest = File(dir, safeName)
+            val name = safeName(filename)
+            val dest = File(dir, name)
             FileOutputStream(dest).use { fos ->
-                val buf = ByteArray(65536)
+                val buf = ByteArray(262144)
                 var rem = contentLen
                 while (rem > 0) {
                     val n = input.read(buf, 0, minOf(buf.size.toLong(), rem).toInt())
@@ -201,9 +240,9 @@ class PhoneFileServer(
                     rem -= n
                 }
             }
-            sendSimple(out, "200 OK", "application/json", """{"ok":true,"name":"$safeName"}""".toByteArray())
+            sendSimple(out, "200 OK", "application/json", """{"ok":true,"name":${JSONObject.quote(name)}}""".toByteArray())
         } catch (e: Exception) {
-            sendSimple(out, "400 Bad Request", "application/json", """{"ok":false,"error":"${e.message}"}""".toByteArray())
+            sendSimple(out, "400 Bad Request", "application/json", """{"ok":false}""".toByteArray())
         }
     }
 

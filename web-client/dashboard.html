@@ -17,17 +17,19 @@
   .brand small { font-size:12px; color:var(--muted); display:block; }
   .pill { display:inline-flex; align-items:center; gap:7px; background:rgba(52,211,153,0.12); color:var(--green); padding:7px 14px; border-radius:999px; font-size:12px; font-weight:600; }
   .dot { width:7px; height:7px; border-radius:50%; background:currentColor; }
-  .grid { display:grid; grid-template-columns:330px 1fr; gap:20px; }
+  .grid { display:grid; grid-template-columns:335px 1fr; gap:20px; }
   @media (max-width:860px) { .grid { grid-template-columns:1fr; } }
   .card { background:var(--glass); border:1px solid var(--line); border-radius:22px; padding:20px; backdrop-filter:blur(16px); }
-  .card h2 { font-size:12px; text-transform:uppercase; letter-spacing:0.8px; color:var(--muted); margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; }
-  .qr-box { background:#fff; border-radius:18px; padding:14px; width:215px; height:215px; margin:0 auto 14px; display:flex; align-items:center; justify-content:center; }
+  .card h2 { font-size:12px; text-transform:uppercase; letter-spacing:0.8px; color:var(--muted); margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .qr-box { background:#fff; border-radius:18px; padding:14px; width:210px; height:210px; margin:0 auto 14px; display:flex; align-items:center; justify-content:center; }
   .qr-box img { width:100%; height:100%; }
   .row-box { display:flex; gap:8px; align-items:center; background:rgba(0,0,0,0.28); border:1px solid var(--line); border-radius:12px; padding:10px 12px; font-size:13px; margin-bottom:10px; }
   .row-box input { background:none; border:none; color:var(--text); font-size:13px; flex:1; outline:none; font-weight:600; }
   .ip-clean { flex:1; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:17px; font-weight:800; color:var(--cyan); letter-spacing:0.5px; }
-  button.btn { background:linear-gradient(135deg,var(--cyan),var(--indigo)); color:#fff; border:none; border-radius:10px; padding:7px 13px; font-size:12px; font-weight:600; cursor:pointer; }
+  button.btn { background:linear-gradient(135deg,var(--cyan),var(--indigo)); color:#fff; border:none; border-radius:10px; padding:8px 14px; font-size:12px; font-weight:700; cursor:pointer; }
   button.btn-sec { background:rgba(255,255,255,0.08); color:var(--text); border:none; border-radius:10px; padding:7px 12px; font-size:12px; font-weight:600; cursor:pointer; }
+  button.btn-sec.on { background:rgba(56,189,248,0.24); color:var(--cyan); }
+  button.btn-red { background:rgba(248,113,113,0.16); color:var(--red); border:none; border-radius:10px; padding:6px 11px; font-size:12px; font-weight:700; cursor:pointer; }
   .left-col, .right-col { display:flex; flex-direction:column; gap:18px; }
 
   .toggle-row { display:flex; align-items:center; justify-content:space-between; gap:14px; background:rgba(0,0,0,0.25); border-radius:14px; padding:12px 14px; margin-bottom:10px; }
@@ -39,80 +41,55 @@
   input:checked + .slider:before { transform:translateX(20px); }
   select.scope-select { background:rgba(0,0,0,0.3); border:1px solid var(--line); color:var(--text); border-radius:11px; padding:9px 12px; font-size:13px; width:100%; outline:none; }
 
-  .mirror-box { width:100%; aspect-ratio:9/16; max-height:380px; background:#04060d; border-radius:16px; overflow:hidden; display:flex; align-items:center; justify-content:center; cursor:crosshair; }
-  .mirror-box img { width:100%; height:100%; object-fit:contain; }
-  .mirror-nav { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; }
+  /* Phone Mirror (Display & Audio Only — No Touch Controls) */
+  .mirror-box { width:100%; aspect-ratio:9/16; max-height:370px; background:#04060d; border-radius:16px; overflow:hidden; display:flex; align-items:center; justify-content:center; }
+  .mirror-box.land { aspect-ratio:16/9; max-height:220px; }
+  .mirror-box img { width:100%; height:100%; object-fit:contain; transition:transform 0.2s; }
+  .mirror-bar { display:flex; gap:8px; margin-top:10px; }
 
-  .pf-bar { display:flex; gap:8px; align-items:center; margin-bottom:10px; }
-  .pf-path { flex:1; font-family:monospace; font-size:12px; color:var(--cyan); background:rgba(0,0,0,0.28); padding:7px 10px; border-radius:10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .pf-list { max-height:220px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; }
-  .pf-row { display:flex; align-items:center; justify-content:space-between; background:rgba(0,0,0,0.24); border-radius:11px; padding:8px 12px; font-size:13px; }
-  .pf-left { display:flex; align-items:center; gap:8px; cursor:pointer; flex:1; min-width:0; }
+  /* Phone Explorer Button Card */
+  .explorer-box { display:flex; align-items:center; justify-content:space-between; gap:12px; background:rgba(0,0,0,0.26); border-radius:14px; padding:14px; flex-wrap:wrap; }
+  .dev-row { display:flex; align-items:center; justify-content:space-between; gap:10px; background:rgba(0,0,0,0.24); border-radius:12px; padding:10px 12px; font-size:13px; margin-bottom:8px; }
 
-  .av-grid { display:grid; grid-template-columns:1fr 240px; gap:16px; align-items:center; }
-  .cam-preview { width:100%; height:138px; background:#04060d; border-radius:14px; overflow:hidden; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:12px; }
+  /* Dual Camera + Mic */
+  .av-grid { display:grid; grid-template-columns:1fr 250px; gap:16px; align-items:start; }
+  @media (max-width:720px) { .av-grid { grid-template-columns:1fr; } }
+  .dual-cam { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .cam-preview { width:100%; height:136px; background:#04060d; border-radius:14px; overflow:hidden; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:12px; }
   .cam-preview img { width:100%; height:100%; object-fit:cover; }
+  .cam-btns { display:flex; gap:4px; margin-top:6px; }
   .vu-bar-bg { height:8px; background:rgba(255,255,255,0.1); border-radius:999px; overflow:hidden; margin-top:6px; }
   .vu-bar-fill { height:100%; width:0%; background:linear-gradient(90deg,var(--green),var(--cyan),var(--indigo)); transition:width 0.08s; }
-  .mic-graph { display:flex; align-items:flex-end; gap:4px; height:42px; margin-top:12px; padding:6px 8px; background:rgba(0,0,0,0.28); border-radius:12px; }
+  .mic-graph { display:flex; align-items:flex-end; gap:4px; height:44px; margin-top:12px; padding:6px 8px; background:rgba(0,0,0,0.28); border-radius:12px; }
   .mic-bar { flex:1; min-height:4px; height:10%; border-radius:4px; background:linear-gradient(180deg,var(--cyan),var(--indigo)); transition:height 0.08s ease; }
   .av-hint { font-size:11px; color:var(--muted); margin-top:8px; line-height:1.4; }
 
-  /* Connect/Cancel & Auto-Scan OTP Modal */
-  .modal-bg { position:fixed; inset:0; background:rgba(4,7,15,0.82); backdrop-filter:blur(10px); z-index:300; display:none; align-items:center; justify-content:center; padding:20px; }
-  .modal-bg.show { display:flex; }
-  .modal-card { width:100%; max-width:380px; background:#101727; border:1px solid var(--line); border-radius:24px; padding:26px; text-align:center; }
-  .otp-big { font-size:36px; font-weight:800; letter-spacing:10px; color:var(--cyan); font-family:monospace; margin:16px 0; background:rgba(0,0,0,0.35); padding:14px; border-radius:16px; }
-  .modal-btns { display:flex; gap:10px; margin-top:18px; }
-  .modal-btns button { flex:1; padding:12px; border-radius:14px; font-size:14px; font-weight:700; cursor:pointer; border:none; }
-  .btn-cancel { background:rgba(248,113,113,0.16); color:var(--red); }
-  .btn-approve { background:linear-gradient(135deg,var(--cyan),var(--indigo)); color:#fff; }
-
-  .max-modal { position:fixed; inset:0; background:rgba(3,6,14,0.92); backdrop-filter:blur(12px); z-index:400; display:none; flex-direction:column; padding:16px; }
+  /* Fullscreen Lightbox for Camera / Phone Mirror */
+  .max-modal { position:fixed; inset:0; background:#02040a; z-index:400; display:none; flex-direction:column; padding:14px; }
   .max-modal.show { display:flex; }
-  .max-top { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
-  .max-body { flex:1; display:flex; align-items:center; justify-content:center; overflow:hidden; background:#04060d; border-radius:18px; }
-  .max-body img { max-width:100%; max-height:100%; object-fit:contain; }
-  .dual-cam { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .max-top { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; }
+  .max-body { flex:1; display:flex; align-items:center; justify-content:center; overflow:hidden; background:#000; border-radius:16px; }
+  .max-body img { max-width:100%; max-height:100%; object-fit:contain; transition:transform 0.2s ease; }
 </style>
 </head>
 <body>
-<!-- Connect / Cancel Approval Modal (Manual IP & QR) -->
-<div class="modal-bg" id="pairModal">
-  <div class="modal-card">
-    <h3 style="font-size:18px;margin-bottom:6px;">Connection Request</h3>
-    <p id="pairDesc" style="font-size:13px;color:var(--muted);line-height:1.5;">A device wants to connect to this PC.</p>
-    <div class="modal-btns">
-      <button class="btn-cancel" onclick="respondPair(false)">Cancel</button>
-      <button class="btn-approve" onclick="respondPair(true)">Connect</button>
-    </div>
-  </div>
-</div>
-
-
+<!-- Fullscreen Viewer Modal (Camera / Phone Screen Display-Only) -->
 <div class="max-modal" id="maxModal">
   <div class="max-top">
     <strong id="maxTitle" style="font-size:16px;">Preview</strong>
-    <button class="btn-cancel" style="padding:8px 16px;border-radius:10px;border:none;cursor:pointer;font-weight:700;" onclick="closeMaxModal()">Close</button>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <button class="btn-sec" id="maxRotBtn" style="display:none" onclick="toggleMaxRotate()">Rotate 90°</button>
+      <button class="btn-red" onclick="closeMaxModal()">Close</button>
+    </div>
   </div>
   <div class="max-body" id="maxBody"></div>
-</div>
-
-<!-- Auto-Scan 6-Digit OTP Modal -->
-<div class="modal-bg" id="otpModal">
-  <div class="modal-card">
-    <h3 style="font-size:18px;margin-bottom:6px;">Enter This Code on Phone</h3>
-    <p id="otpDesc" style="font-size:13px;color:var(--muted);">Device connecting via Auto-Scan</p>
-    <div class="otp-big" id="otpCodeVal">000000</div>
-    <button class="btn-cancel" style="width:100%;padding:12px;border-radius:14px;font-weight:700;border:none;cursor:pointer;" onclick="dismissOtp()">Dismiss &amp; Cancel</button>
-  </div>
 </div>
 
 <div class="container">
   <header>
     <div class="brand">
       <img src="/assets/syncora_logo_512.png" alt="Syncora">
-      <div><h1>Syncora</h1><small id="subHost">v1.0.0 • Local Wi-Fi Bridge</small></div>
+      <div><h1>Syncora</h1><small id="subHost">v1.0.0 • Native Windows Popup Notifications Active</small></div>
     </div>
     <div class="pill"><span class="dot"></span><span>Active</span></div>
   </header>
@@ -128,17 +105,21 @@
         </div>
         <div class="row-box">
           <span id="lanIpOnly" class="ip-clean">10.0.0.1</span>
-          <button class="btn-sec" onclick="navigator.clipboard?.writeText(document.getElementById('lanIpOnly').textContent)">Copy IP</button>
+          <button class="btn-sec" onclick="copyIp(this)">Copy IP</button>
         </div>
+        <div style="font-size:11px;color:var(--muted);line-height:1.45;">Pairing popups &amp; OTP codes appear automatically as Windows corner notifications above any open app.</div>
       </div>
 
       <div class="card">
-        <h2><span>Phone Mirror</span><span style="display:flex;align-items:center;gap:8px;"><span id="mirrorState" style="font-size:11px;text-transform:none">Standby</span><button class="btn-sec" style="padding:4px 9px;font-size:11px;" onclick="openMaxMirror()">Maximize</button></span></h2>
+        <h2>
+          <span>Phone Screen</span>
+          <span id="mirrorState" style="font-size:11px;text-transform:none">Standby</span>
+        </h2>
         <div class="mirror-box" id="phoneMirrorBox"><span style="color:var(--muted);font-size:12px;">Phone Screen Share OFF</span></div>
-        <div class="mirror-nav">
-          <button class="btn-sec" onclick="sendCtrl({action:'back'})">Back</button>
-          <button class="btn-sec" onclick="sendCtrl({action:'home'})">Home</button>
-          <button class="btn-sec" onclick="sendCtrl({action:'recents'})">Apps</button>
+        <div class="mirror-bar">
+          <button class="btn-sec" style="flex:1" id="btnMirrorRot" onclick="toggleMirrorOrient()">Portrait</button>
+          <button class="btn-sec" id="btnMirrorAudio" onclick="toggleMirrorAudio()">Audio OFF</button>
+          <button class="btn" onclick="openMaxMirror()">Fullscreen</button>
         </div>
       </div>
     </div>
@@ -157,33 +138,38 @@
       </div>
 
       <div class="card">
-        <h2><span>Phone Storage Explorer</span><span id="pfStatus" style="font-size:11px;color:var(--cyan);text-transform:none">Waiting</span></h2>
-        <div id="phoneFilesPanel" style="display:none">
-          <div class="pf-bar">
-            <button class="btn-sec" onclick="pfGoUp()">‹ Up</button>
-            <span class="pf-path" id="pfPathLabel">/storage/emulated/0</span>
-            <button class="btn-sec" onclick="loadPhoneFiles(pfCurrentPath)">↻</button>
+        <h2><span>Phone Storage (File Explorer)</span><span id="pfStatus" style="font-size:11px;color:var(--muted);text-transform:none">Waiting</span></h2>
+        <div class="explorer-box">
+          <div>
+            <strong id="pfTitle" style="font-size:14px;">Connect Phone to Browse in Windows Explorer</strong>
+            <div id="pfSub" style="font-size:11px;color:var(--muted);margin-top:3px;">Also shows up in This PC → Network Locations with a phone icon.</div>
           </div>
-          <div class="pf-list" id="pfList"></div>
+          <button class="btn" id="btnOpenExplorer" disabled style="opacity:0.45" onclick="openPhoneInExplorer()">Open in File Explorer</button>
         </div>
-        <div id="phoneFilesHint" style="color:var(--muted);font-size:13px;">Connect Syncora Android App to browse Phone storage directly.</div>
       </div>
 
       <div class="card">
-        <h2><span>Webcam &amp; Mic</span><span id="avLiveBadge" style="font-size:11px;text-transform:none">Standby</span></h2>
+        <h2>
+          <span>Dual Webcam &amp; Mic</span>
+          <span style="display:flex;align-items:center;gap:8px;">
+            <button class="btn-sec" style="padding:4px 9px;font-size:11px;" onclick="cmdCam('both',true)">Both ON</button>
+            <button class="btn-sec" style="padding:4px 9px;font-size:11px;" onclick="cmdCam('both',false)">Both OFF</button>
+            <span id="avLiveBadge" style="font-size:11px;text-transform:none">Standby</span>
+          </span>
+        </h2>
         <div class="av-grid">
           <div class="dual-cam">
             <div>
-              <div class="cam-preview" id="camFrontBox" style="height:118px;">Front OFF</div>
-              <div style="display:flex;gap:4px;margin-top:6px;">
+              <div class="cam-preview" id="camFrontBox">Front OFF</div>
+              <div class="cam-btns">
                 <button class="btn-sec" style="flex:1;font-size:11px;padding:6px;" onclick="cmdCam('front',true)">Front ON</button>
                 <button class="btn-sec" style="font-size:11px;padding:6px;" onclick="cmdCam('front',false)">OFF</button>
                 <button class="btn-sec" style="font-size:11px;padding:6px;" onclick="openMaxCam('front')">⛶</button>
               </div>
             </div>
             <div>
-              <div class="cam-preview" id="camBackBox" style="height:118px;">Back OFF</div>
-              <div style="display:flex;gap:4px;margin-top:6px;">
+              <div class="cam-preview" id="camBackBox">Back OFF</div>
+              <div class="cam-btns">
                 <button class="btn-sec" style="flex:1;font-size:11px;padding:6px;" onclick="cmdCam('back',true)">Back ON</button>
                 <button class="btn-sec" style="font-size:11px;padding:6px;" onclick="cmdCam('back',false)">OFF</button>
                 <button class="btn-sec" style="font-size:11px;padding:6px;" onclick="openMaxCam('back')">⛶</button>
@@ -199,7 +185,7 @@
               <button class="btn-sec" id="btnRecMic" onclick="toggleMicRecord()">Record Mic</button>
             </div>
             <audio id="micRecPlayer" controls style="display:none;width:100%;height:32px;margin-top:8px;"></audio>
-            <div class="av-hint" id="avDriverHint">Install OBS Virtual Camera + VB-Cable (drivers/Setup_Virtual_Cam_Mic.bat) so Zoom/Chrome detect them.</div>
+            <div class="av-hint" id="avDriverHint">Native C++ Virtual Cam: Syncora Front &amp; Back • Mic: VB-Cable</div>
           </div>
         </div>
       </div>
@@ -213,11 +199,12 @@
 </div>
 
 <script>
-let dashWs = null, pendingReqId = '', pendingOtpReqId = '', activePhoneUrl = '', activePhoneToken = '', pfCurrentPath = '', pfParentPath = null;
-let camMounted = false, mirrorMounted = false;
+let dashWs = null, mirrorMounted = false, mirrorLandscape = false, maxRotDeg = 0;
+let micMonOn = false, micRecOn = false, mirrorAudioOn = false;
+let mirrorAudioCtx = null, nextMirrorAudioT = 0;
+let fCamM = false, bCamM = false;
 const micHist = new Array(20).fill(6);
 
-// Build animated 20-bar mic graph
 const micGraphEl = document.getElementById('micGraph');
 for (let i = 0; i < 20; i++) {
   const b = document.createElement('div');
@@ -231,50 +218,90 @@ function pushMicBar(lvl) {
   for (let i = 0; i < bars.length; i++) bars[i].style.height = micHist[i] + '%';
 }
 
-function sendCtrl(cmd) { if (dashWs && dashWs.readyState === WebSocket.OPEN) dashWs.send(JSON.stringify({ type:'phone_control', ...cmd })); }
-let micMonOn = false, micRecOn = false;
+function copyIp(btn) {
+  navigator.clipboard?.writeText(document.getElementById('lanIpOnly').textContent);
+  btn.textContent = 'Copied!';
+  setTimeout(() => btn.textContent = 'Copy IP', 1400);
+}
+
+async function savePcName() {
+  const pc_name = document.getElementById('pcNameInput').value.trim();
+  if (!pc_name) return;
+  await fetch('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ pc_name }) });
+  document.getElementById('subHost').textContent = `${pc_name} • v1.0.0`;
+}
+
+function applyFileSettingsUI(fs) {
+  if (!fs) return;
+  document.getElementById('pcFilesToggle').checked = !!fs.pc_files_enabled;
+  document.getElementById('scopeSelect').value = fs.scope || 'all_drives';
+  document.getElementById('fileScopeLabel').textContent = fs.pc_files_enabled ? `ON (${fs.shared_root})` : 'OFF';
+}
+async function saveFileSettings() {
+  const res = await fetch('/api/settings', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ pc_files_enabled:document.getElementById('pcFilesToggle').checked, scope:document.getElementById('scopeSelect').value })
+  });
+  applyFileSettingsUI(await res.json());
+}
+
+async function openPhoneInExplorer() {
+  const res = await (await fetch('/api/phone/open-explorer', { method:'POST' })).json();
+  if (res.ok) {
+    document.getElementById('pfSub').textContent = `Opened ${res.ftp_url} — also pinned in This PC → Network Locations`;
+  } else {
+    document.getElementById('pfSub').textContent = res.error || 'Connect phone first';
+  }
+}
+
+async function disconnectPhone(id) {
+  await fetch('/api/phone/disconnect', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ id })
+  });
+}
+
+function renderDevices(phones) {
+  document.getElementById('phoneCount').textContent = phones.length;
+  const nativeP = phones.find(p => p.phone_server_url);
+  const expBtn = document.getElementById('btnOpenExplorer');
+  if (nativeP) {
+    document.getElementById('pfStatus').textContent = 'Ready';
+    document.getElementById('pfStatus').style.color = 'var(--green)';
+    document.getElementById('pfTitle').textContent = nativeP.name + ' (Internal Storage)';
+    document.getElementById('pfSub').textContent = 'Click to browse, copy, paste & delete directly in Windows File Explorer.';
+    expBtn.disabled = false; expBtn.style.opacity = '1';
+  } else {
+    document.getElementById('pfStatus').textContent = 'Waiting';
+    document.getElementById('pfStatus').style.color = 'var(--muted)';
+    document.getElementById('pfTitle').textContent = 'Connect Phone to Browse in Windows Explorer';
+    document.getElementById('pfSub').textContent = 'Also shows up in This PC → Network Locations with a phone icon.';
+    expBtn.disabled = true; expBtn.style.opacity = '0.45';
+  }
+  document.getElementById('deviceList').innerHTML = phones.length
+    ? phones.map(p => {
+        const escName = (p.name || 'Phone').replace(/</g, '&lt;');
+        return `<div class="dev-row">
+          <div><strong>${escName}</strong><div style="font-size:11px;color:var(--green);">${p.ip} • connected ${p.connected_at || ''}</div></div>
+          <button class="btn-red" onclick="disconnectPhone('${p.id}')">Disconnect</button>
+        </div>`;
+      }).join('')
+    : 'No device connected';
+}
+
 function cmdCam(facing, on) {
   if (!dashWs || dashWs.readyState !== WebSocket.OPEN) return;
   dashWs.send(JSON.stringify({ type:'av_cmd', cmd: on ? 'cam_start' : 'cam_stop', facing }));
 }
-function closeMaxModal() {
-  document.getElementById('maxModal').classList.remove('show');
-  document.getElementById('maxBody').innerHTML = '';
-}
-function openMaxCam(facing) {
-  document.getElementById('maxTitle').textContent = (facing === 'back' ? 'Back Camera' : 'Front Camera') + ' (Live)';
-  document.getElementById('maxBody').innerHTML = `<img src="/api/av/cam.mjpeg?facing=${facing}&t=${Date.now()}">`;
-  document.getElementById('maxModal').classList.add('show');
-}
-function openMaxMirror() {
-  document.getElementById('maxTitle').textContent = 'Phone Screen (Interactive)';
-  const body = document.getElementById('maxBody');
-  body.innerHTML = `<img id="maxPmImg" style="cursor:crosshair" src="/api/phone-mirror/mjpeg?t=${Date.now()}">`;
-  document.getElementById('maxModal').classList.add('show');
-  const img = document.getElementById('maxPmImg');
-  function norm(e) {
-    const r = img.getBoundingClientRect(), nw = img.naturalWidth || 9, nh = img.naturalHeight || 16;
-    const ia = nw / nh, ba = r.width / Math.max(1, r.height);
-    let rw = r.width, rh = r.height, ox = 0, oy = 0;
-    if (ba > ia) { rw = r.height * ia; ox = (r.width - rw) / 2; } else { rh = r.width / ia; oy = (r.height - rh) / 2; }
-    return { nx: Math.max(0, Math.min(1, (e.clientX - (r.left + ox)) / Math.max(1, rw))), ny: Math.max(0, Math.min(1, (e.clientY - (r.top + oy)) / Math.max(1, rh))) };
-  }
-  let dp = null;
-  img.addEventListener('mousedown', (e) => { dp = norm(e); });
-  img.addEventListener('mouseup', (e) => {
-    if (!dp) return; const u = norm(e);
-    if (Math.hypot(u.nx - dp.nx, u.ny - dp.ny) < 0.03) sendCtrl({ action:'tap', x:u.nx, y:u.ny });
-    else sendCtrl({ action:'swipe', x1:dp.nx, y1:dp.ny, x2:u.nx, y2:u.ny });
-    dp = null;
-  });
-}
+
 async function toggleMicMonitor() {
   micMonOn = !micMonOn;
   await fetch('/api/av/mic-monitor', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ enabled: micMonOn }) });
   const b = document.getElementById('btnTestMic');
   b.textContent = micMonOn ? 'Stop Listening' : 'Test Mic (Listen)';
-  b.style.background = micMonOn ? 'rgba(56,189,248,0.25)' : '';
+  b.classList.toggle('on', micMonOn);
 }
+
 async function toggleMicRecord() {
   micRecOn = !micRecOn;
   const b = document.getElementById('btnRecMic');
@@ -292,130 +319,112 @@ async function toggleMicRecord() {
   }
 }
 
-async function respondPair(approve) {
-  document.getElementById('pairModal').classList.remove('show');
-  if (!pendingReqId) return;
-  await fetch('/api/pair/respond', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ req_id: pendingReqId, approve }) });
-  pendingReqId = '';
-}
-
-async function dismissOtp() {
-  document.getElementById('otpModal').classList.remove('show');
-  if (!pendingOtpReqId) return;
-  await fetch('/api/pair/respond', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ req_id: pendingOtpReqId, approve: false }) });
-  pendingOtpReqId = '';
-}
-
-async function savePcName() {
-  const pc_name = document.getElementById('pcNameInput').value.trim();
-  if (!pc_name) return;
-  await fetch('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ pc_name }) });
-  document.getElementById('subHost').textContent = `${pc_name} • v1.0.0`;
-}
-
-function applyFileSettingsUI(fs) {
-  if (!fs) return;
-  document.getElementById('pcFilesToggle').checked = !!fs.pc_files_enabled;
-  document.getElementById('scopeSelect').value = fs.scope || 'all_drives';
-  document.getElementById('fileScopeLabel').textContent = fs.pc_files_enabled ? `ON (${fs.shared_root})` : 'OFF';
-}
-async function saveFileSettings() {
-  const res = await fetch('/api/settings', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ pc_files_enabled:document.getElementById('pcFilesToggle').checked, scope:document.getElementById('scopeSelect').value }) });
-  applyFileSettingsUI(await res.json());
-}
-
-function renderDevices(phones) {
-  document.getElementById('phoneCount').textContent = phones.length;
-  const nativeP = phones.find(p => p.phone_server_url);
-  if (nativeP) {
-    const ch = activePhoneUrl !== nativeP.phone_server_url;
-    activePhoneUrl = nativeP.phone_server_url; activePhoneToken = nativeP.phone_server_token || '';
-    document.getElementById('phoneFilesPanel').style.display = 'block';
-    document.getElementById('phoneFilesHint').style.display = 'none';
-    document.getElementById('pfStatus').textContent = nativeP.name;
-    if (ch) loadPhoneFiles('');
-  } else {
-    activePhoneUrl = ''; document.getElementById('phoneFilesPanel').style.display = 'none'; document.getElementById('phoneFilesHint').style.display = 'block';
-  }
-  document.getElementById('deviceList').innerHTML = phones.length
-    ? phones.map(p => `<div class="pf-row"><strong>${p.name}</strong><span style="color:var(--green);font-size:12px;">${p.ip}</span></div>`).join('')
-    : 'No device connected';
-}
-
-async function loadPhoneFiles(path='') {
-  if (!activePhoneUrl) return;
-  try {
-    const data = await (await fetch(`${activePhoneUrl}/api/list?path=${encodeURIComponent(path)}&token=${encodeURIComponent(activePhoneToken)}`)).json();
-    pfCurrentPath = data.path || ''; pfParentPath = data.parent ?? null;
-    document.getElementById('pfPathLabel').textContent = pfCurrentPath || '/storage/emulated/0';
-    document.getElementById('pfList').innerHTML = (data.items || []).map(it => {
-      const ep = encodeURIComponent(it.path), en = it.name.replace(/</g,'&lt;');
-      return `<div class="pf-row"><div class="pf-left" onclick="${it.is_dir ? `loadPhoneFiles(decodeURIComponent('${ep}'))` : `window.open('${activePhoneUrl}/api/download?path=${ep}&token=${encodeURIComponent(activePhoneToken)}','_blank')`}"><span>${it.is_dir ? '📁' : '📄'}</span><span>${en}</span></div></div>`;
-    }).join('') || '<div style="color:var(--muted);font-size:12px;">Empty</div>';
-  } catch (e) {}
-}
-function pfGoUp() { if (pfParentPath !== null) loadPhoneFiles(pfParentPath); }
-
 function updateAV(st) {
   if (!st) return;
   const lvl = st.mic_level || 0;
   document.getElementById('micLvlTxt').textContent = lvl + '%';
   document.getElementById('micVuFill').style.width = lvl + '%';
   pushMicBar(lvl);
-  const camLive = !!(st.cam_live || st.cam_active);
-  const micLive = !!(st.mic_live || st.mic_active || lvl > 0);
-  if (st.front_live && !window._fCamM) {
+
+  if (st.front_live && !fCamM) {
     document.getElementById('camFrontBox').innerHTML = `<img src="/api/av/cam.mjpeg?facing=front&t=${Date.now()}">`;
-    window._fCamM = true;
-  } else if (!st.front_live && window._fCamM) {
+    fCamM = true;
+  } else if (!st.front_live && fCamM) {
     document.getElementById('camFrontBox').innerHTML = 'Front OFF';
-    window._fCamM = false;
+    fCamM = false;
   }
-  if (st.back_live && !window._bCamM) {
+  if (st.back_live && !bCamM) {
     document.getElementById('camBackBox').innerHTML = `<img src="/api/av/cam.mjpeg?facing=back&t=${Date.now()}">`;
-    window._bCamM = true;
-  } else if (!st.back_live && window._bCamM) {
+    bCamM = true;
+  } else if (!st.back_live && bCamM) {
     document.getElementById('camBackBox').innerHTML = 'Back OFF';
-    window._bCamM = false;
+    bCamM = false;
   }
-  document.getElementById('avLiveBadge').textContent = (camLive || micLive) ? 'LIVE' : 'Standby';
-  document.getElementById('avLiveBadge').style.color = (camLive || micLive) ? 'var(--green)' : 'var(--muted)';
-  const vcam = st.vcam_ready ? 'OBS Virtual Cam: Ready' : 'OBS Virtual Cam: Not Installed';
+  const anyLive = !!(st.front_live || st.back_live || st.mic_live || lvl > 0);
+  document.getElementById('avLiveBadge').textContent = anyLive ? 'LIVE' : 'Standby';
+  document.getElementById('avLiveBadge').style.color = anyLive ? 'var(--green)' : 'var(--muted)';
   const vmic = st.vmic_ready ? 'VB-Cable Mic: Ready' : 'VB-Cable Mic: Not Installed';
-  document.getElementById('avDriverHint').textContent = `${vcam} • ${vmic}`;
+  document.getElementById('avDriverHint').textContent = `Native C++ Cam DLL: SharedMem Ready • ${vmic}`;
 }
 
 function mountMirror(live) {
+  const box = document.getElementById('phoneMirrorBox');
   if (live && !mirrorMounted) {
     document.getElementById('mirrorState').textContent = 'LIVE';
     document.getElementById('mirrorState').style.color = 'var(--green)';
-    document.getElementById('phoneMirrorBox').innerHTML = `<img id="pmImg" src="/api/phone-mirror/mjpeg?t=${Date.now()}">`;
+    box.innerHTML = `<img id="pmImg" src="/api/phone-mirror/mjpeg?t=${Date.now()}">`;
     mirrorMounted = true;
-    const img = document.getElementById('pmImg');
-    function normMirror(e) {
-      const r = img.getBoundingClientRect();
-      const natW = img.naturalWidth || 9, natH = img.naturalHeight || 16;
-      const ia = natW / natH, ba = r.width / Math.max(1, r.height);
-      let rw = r.width, rh = r.height, ox = 0, oy = 0;
-      if (ba > ia) { rw = r.height * ia; ox = (r.width - rw) / 2; }
-      else { rh = r.width / ia; oy = (r.height - rh) / 2; }
-      return { nx: Math.max(0, Math.min(1, (e.clientX - (r.left + ox)) / Math.max(1, rw))), ny: Math.max(0, Math.min(1, (e.clientY - (r.top + oy)) / Math.max(1, rh))) };
-    }
-    let dPos = null;
-    img.addEventListener('mousedown', (e) => { dPos = normMirror(e); });
-    img.addEventListener('mouseup', (e) => {
-      if (!dPos) return;
-      const u = normMirror(e);
-      if (Math.hypot(u.nx - dPos.nx, u.ny - dPos.ny) < 0.03) sendCtrl({ action:'tap', x:u.nx, y:u.ny });
-      else sendCtrl({ action:'swipe', x1:dPos.nx, y1:dPos.ny, x2:u.nx, y2:u.ny });
-      dPos = null;
-    });
   } else if (!live && mirrorMounted) {
     document.getElementById('mirrorState').textContent = 'Standby';
     document.getElementById('mirrorState').style.color = 'var(--muted)';
-    document.getElementById('phoneMirrorBox').innerHTML = '<span style="color:var(--muted);font-size:12px;">Phone Screen Share OFF</span>';
+    box.innerHTML = '<span style="color:var(--muted);font-size:12px;">Phone Screen Share OFF</span>';
     mirrorMounted = false;
   }
+}
+
+function toggleMirrorOrient() {
+  mirrorLandscape = !mirrorLandscape;
+  document.getElementById('phoneMirrorBox').classList.toggle('land', mirrorLandscape);
+  document.getElementById('btnMirrorRot').textContent = mirrorLandscape ? 'Landscape' : 'Portrait';
+}
+
+function toggleMirrorAudio() {
+  mirrorAudioOn = !mirrorAudioOn;
+  const b = document.getElementById('btnMirrorAudio');
+  b.textContent = mirrorAudioOn ? 'Audio ON' : 'Audio OFF';
+  b.classList.toggle('on', mirrorAudioOn);
+  if (mirrorAudioOn) {
+    if (!mirrorAudioCtx) mirrorAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (mirrorAudioCtx.state === 'suspended') mirrorAudioCtx.resume();
+    nextMirrorAudioT = mirrorAudioCtx.currentTime + 0.03;
+  }
+}
+
+function playMirrorAudio(b64, sr) {
+  if (!mirrorAudioOn || !mirrorAudioCtx) return;
+  try {
+    const bin = atob(b64), len = bin.length / 2;
+    const buf = mirrorAudioCtx.createBuffer(1, len, sr), ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      let v = bin.charCodeAt(i * 2) | (bin.charCodeAt(i * 2 + 1) << 8);
+      if (v >= 32768) v -= 65536;
+      ch[i] = v / 32768.0;
+    }
+    const src = mirrorAudioCtx.createBufferSource();
+    src.buffer = buf; src.connect(mirrorAudioCtx.destination);
+    const now = mirrorAudioCtx.currentTime;
+    if (nextMirrorAudioT < now || nextMirrorAudioT - now > 0.16) nextMirrorAudioT = now + 0.02;
+    src.start(nextMirrorAudioT);
+    nextMirrorAudioT += buf.duration;
+  } catch (e) {}
+}
+
+function closeMaxModal() {
+  document.getElementById('maxModal').classList.remove('show');
+  document.getElementById('maxBody').innerHTML = '';
+  maxRotDeg = 0;
+  if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+}
+function toggleMaxRotate() {
+  maxRotDeg = (maxRotDeg + 90) % 360;
+  const img = document.getElementById('maxLiveImg');
+  if (img) img.style.transform = `rotate(${maxRotDeg}deg)`;
+}
+function openMaxCam(facing) {
+  maxRotDeg = 0;
+  document.getElementById('maxRotBtn').style.display = 'none';
+  document.getElementById('maxTitle').textContent = (facing === 'back' ? 'Back Camera' : 'Front Camera') + ' (Live)';
+  document.getElementById('maxBody').innerHTML = `<img id="maxLiveImg" src="/api/av/cam.mjpeg?facing=${facing}&t=${Date.now()}">`;
+  document.getElementById('maxModal').classList.add('show');
+}
+function openMaxMirror() {
+  maxRotDeg = 0;
+  document.getElementById('maxRotBtn').style.display = 'inline-block';
+  document.getElementById('maxTitle').textContent = 'Phone Screen (Display & Audio)';
+  document.getElementById('maxBody').innerHTML = `<img id="maxLiveImg" src="/api/phone-mirror/mjpeg?t=${Date.now()}">`;
+  const m = document.getElementById('maxModal');
+  m.classList.add('show');
+  m.requestFullscreen?.().catch(()=>{});
 }
 
 async function init() {
@@ -428,27 +437,19 @@ async function init() {
   if (info.phone_mirror_live) mountMirror(true);
 
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  dashWs = new WebSocket(`${proto}://${location.host}/ws?role=dashboard`);
-  dashWs.onmessage = (ev) => {
-    const m = JSON.parse(ev.data);
-    if (m.type === 'init_dashboard') { renderDevices(m.phones || []); applyFileSettingsUI(m.file_settings); updateAV(m.av_status); }
-    else if (m.type === 'devices') renderDevices(m.phones || []);
-    else if (m.type === 'av_status') updateAV(m.status);
-    else if (m.type === 'phone_mirror_status') mountMirror(m.live);
-    else if (m.type === 'pair_request') {
-      pendingReqId = m.req_id;
-      document.getElementById('pairDesc').textContent = `${m.device_name} (${m.ip}) wants to connect via ${m.method.toUpperCase()}.`;
-      document.getElementById('pairModal').classList.add('show');
-    } else if (m.type === 'pair_otp') {
-      pendingOtpReqId = m.req_id;
-      document.getElementById('otpDesc').textContent = `Enter this 6-digit code on ${m.device_name}:`;
-      document.getElementById('otpCodeVal').textContent = m.code;
-      document.getElementById('otpModal').classList.add('show');
-    } else if (m.type === 'pair_otp_done') {
-      pendingOtpReqId = '';
-      document.getElementById('otpModal').classList.remove('show');
-    }
-  };
+  function connectDashWs() {
+    dashWs = new WebSocket(`${proto}://${location.host}/ws?role=dashboard`);
+    dashWs.onclose = () => setTimeout(connectDashWs, 1800);
+    dashWs.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.type === 'init_dashboard') { renderDevices(m.phones || []); applyFileSettingsUI(m.file_settings); updateAV(m.av_status); mountMirror(m.phone_mirror_live); }
+      else if (m.type === 'devices') renderDevices(m.phones || []);
+      else if (m.type === 'av_status') updateAV(m.status);
+      else if (m.type === 'phone_mirror_status') mountMirror(m.live);
+      else if (m.type === 'phone_mirror_audio') playMirrorAudio(m.pcm, m.sr || 22050);
+    };
+  }
+  connectDashWs();
 }
 init();
 </script>

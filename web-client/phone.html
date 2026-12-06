@@ -439,28 +439,31 @@ function connectWs() {
       screenPending = false;
       requestNextScreenFrame();
     }
-    else if (m.type === 'phone_control') {
-      window.SyncoraNative?.performRemoteControl?.(JSON.stringify(m));
+    else if (m.type === 'force_disconnect') {
+      toast('Disconnected by PC');
+      setTimeout(() => disconnectNow(), 400);
     }
     else if (m.type === 'clipboard_update' && m.text && m.source !== 'phone') {
       window.SyncoraNative?.setPhoneClipboard?.(m.text);
     }
     else if (m.type === 'av_cmd') {
-      if (m.cmd === 'cam_facing') window.SyncoraNative?.setCameraFacing?.(m.facing || 'front');
-      else if (m.cmd === 'cam_start') {
+      const fc = (m.facing || 'front').toLowerCase();
+      if (m.cmd === 'cam_start') {
         document.getElementById('swCam').checked = true;
-        window.SyncoraNative?.setCameraFacing?.(m.facing || 'front');
-        window.SyncoraNative?.setCameraShare?.(true);
-      }
-      else if (m.cmd === 'cam_stop') {
-        document.getElementById('swCam').checked = false;
-        window.SyncoraNative?.setCameraShare?.(false);
-        wsSend({ type:'av_stop', target:'cam' });
+        if (window.SyncoraNative?.setCameraLens) window.SyncoraNative.setCameraLens(fc, true);
+        else window.SyncoraNative?.setCameraShare?.(true);
+      } else if (m.cmd === 'cam_stop') {
+        if (window.SyncoraNative?.setCameraLens) window.SyncoraNative.setCameraLens(fc, false);
+        else window.SyncoraNative?.setCameraShare?.(false);
+        const tgt = fc === 'front' ? 'cam_front' : (fc === 'back' ? 'cam_back' : 'cam');
+        wsSend({ type:'av_stop', target: tgt });
+        if (fc === 'both') document.getElementById('swCam').checked = false;
       }
     }
   };
 }
 connectWs();
+setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) wsSend({ type:'ping', t: Date.now() }); }, 10000);
 
 fetch(`/api/info?token=${encodeURIComponent(TOKEN)}`).then(r=>r.json()).then(d => {
   if (d.pc_name || d.hostname) document.getElementById('pcNameLbl').textContent = d.pc_name || d.hostname;
@@ -812,6 +815,10 @@ function onFileClick(idx) {
 }
 
 function downloadItem(it) {
+  if (window.SyncoraNative?.downloadToChosenFolder) {
+    window.SyncoraNative.downloadToChosenFolder(it.path, it.name, !!it.is_dir);
+    return;
+  }
   const url = `/api/files/download?path=${encodeURIComponent(it.path)}&token=${encodeURIComponent(TOKEN)}`;
   const a = document.createElement('a');
   a.href = url; a.download = it.is_dir ? (it.name + '.zip') : it.name;
@@ -916,7 +923,7 @@ function openItemMenuObj(it, fromViewer=false) {
   const esc = it.name.replace(/</g,'&lt;');
   openSheet(`
     <div class="sheet-title" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc}</div>
-    <button class="sheet-opt" onclick="closeSheet();downloadItem(window._ctxItem)"><span>Download ${it.is_dir?'(ZIP)':''}</span></button>
+    <button class="sheet-opt" onclick="closeSheet();downloadItem(window._ctxItem)"><span>Download</span></button>
     <button class="sheet-opt" onclick="openRenameModal(window._ctxItem)"><span>Rename</span></button>
     <button class="sheet-opt" onclick="startClipOp('move',window._ctxItem)"><span>Move to Folder...</span></button>
     <button class="sheet-opt" onclick="startClipOp('copy',window._ctxItem)"><span>Copy to Folder...</span></button>
@@ -1085,27 +1092,54 @@ function closeViewer() {
 }
 
 // ---------------- SCREEN TAB (PIXEL-PERFECT LETTERBOX-CORRECTED TOUCH!) ----------------
-let screenStreaming = false, screenPending = false, screenWatchdog = null;
+let screenStreaming = false, screenWs = null, screenPending = false, lastBlobUrl = '';
 function requestNextScreenFrame() {
-  if (!screenStreaming || screenPending) return;
-  if (!ws || ws.readyState !== WebSocket.OPEN) { setTimeout(requestNextScreenFrame, 120); return; }
+  if (!screenStreaming || screenPending || !screenWs || screenWs.readyState !== WebSocket.OPEN) return;
   screenPending = true;
-  wsSend({ type:'screen_req', monitor: monitorIdx, q: 78, w: 1440 });
+  screenWs.send(JSON.stringify({ type:'screen_req', monitor: monitorIdx, q: 78, w: 1440 }));
 }
 function startScreenStream() {
+  stopScreenStream();
   screenStreaming = true; screenPending = false;
-  requestNextScreenFrame();
-  clearInterval(screenWatchdog);
-  screenWatchdog = setInterval(() => { if (screenStreaming && !screenPending) requestNextScreenFrame(); }, 400);
+  const hint = document.getElementById('scrHint');
+  hint.textContent = 'Connecting to PC Screen...';
+  hint.style.display = 'block';
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const sws = new WebSocket(`${proto}://${location.host}/ws?role=screen&token=${encodeURIComponent(TOKEN)}`);
+  sws.binaryType = 'blob';
+  screenWs = sws;
+  sws.onopen = () => { if (screenWs === sws) requestNextScreenFrame(); };
+  sws.onmessage = (ev) => {
+    if (!screenStreaming || screenWs !== sws) return;
+    const img = document.getElementById('scrImg');
+    if (ev.data instanceof Blob) {
+      const url = URL.createObjectURL(ev.data);
+      const old = lastBlobUrl;
+      lastBlobUrl = url;
+      img.onload = () => { if (old) URL.revokeObjectURL(old); };
+      img.src = url;
+      hint.style.display = 'none';
+      img.style.display = 'block';
+    }
+    screenPending = false;
+    requestNextScreenFrame();
+  };
+  sws.onclose = () => {
+    if (screenStreaming && screenWs === sws) setTimeout(() => { if (screenStreaming) startScreenStream(); }, 600);
+  };
   fetch(`/api/screen/monitors?token=${encodeURIComponent(TOKEN)}`).then(r=>r.json()).then(d => {
     monitorCount = (d.monitors || [1]).length;
   }).catch(()=>{});
 }
 function stopScreenStream() {
   screenStreaming = false; screenPending = false;
-  clearInterval(screenWatchdog);
+  if (screenWs) {
+    const s = screenWs; screenWs = null;
+    try { s.close(); } catch (e) {}
+  }
   const img = document.getElementById('scrImg');
   img.src = ''; img.style.display = 'none';
+  if (lastBlobUrl) { URL.revokeObjectURL(lastBlobUrl); lastBlobUrl = ''; }
   if (pcAudioOn) togglePcAudio();
 }
 function toggleTouch() {
@@ -1159,7 +1193,7 @@ function playPcAudioChunk(b64, sr) {
     const src = pcAudioCtx.createBufferSource();
     src.buffer = buf; src.connect(pcAudioCtx.destination);
     const now = pcAudioCtx.currentTime;
-    if (nextAudioTime < now) nextAudioTime = now + 0.03;
+    if (nextAudioTime < now || (nextAudioTime - now) > 0.16) nextAudioTime = now + 0.02;
     src.start(nextAudioTime);
     nextAudioTime += buf.duration;
   } catch (e) {}

@@ -284,6 +284,37 @@ class SyncoraFileManager:
             shutil.copy2(str(src), str(dst))
         return str(dst)
 
+    def list_tree(self, req_path: str, max_files: int = 1500) -> dict:
+        """Recursively list every subfolder and file for real non-ZIP folder download."""
+        if not self.enabled:
+            raise PermissionError("PC File Access is OFF.")
+        target = self.resolve_safe_path(req_path)
+        if not target.exists() or not target.is_dir():
+            raise FileNotFoundError("Folder not found.")
+        root_name = target.name or "PC_Folder"
+        dirs = []
+        files = []
+        for root, dnames, fnames in os.walk(target):
+            rp = Path(root)
+            rel_dir = rp.relative_to(target).as_posix()
+            if rel_dir != ".":
+                dirs.append(rel_dir)
+            for fn in fnames:
+                if len(files) >= max_files:
+                    break
+                fp = rp / fn
+                try:
+                    sz = fp.stat().st_size
+                    files.append({
+                        "name": fn,
+                        "path": str(fp),
+                        "rel": fp.relative_to(target).as_posix(),
+                        "size": sz,
+                    })
+                except (PermissionError, OSError):
+                    continue
+        return {"ok": True, "root_name": root_name, "dirs": dirs, "files": files}
+
     def make_folder_zip_bytes(self, req_path: str, max_bytes: int = 150_000_000) -> tuple[str, bytes]:
         if not self.enabled:
             raise PermissionError("PC File Access is OFF.")

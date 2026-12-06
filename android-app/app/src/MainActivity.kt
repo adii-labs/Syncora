@@ -5,7 +5,10 @@ import android.animation.ObjectAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
+import android.content.BroadcastReceiver
 import android.content.ClipData
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -103,6 +106,19 @@ class MainActivity : AppCompatActivity() {
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var pendingUploadPcDir: String = ""
+    private var pendingDlPcPath: String = ""
+    private var pendingDlName: String = ""
+    private var pendingDlIsDir: Boolean = false
+    private var pendingCamFacing: String = "front"
+    private var usbPromptShownForPlug: Boolean = false
+    private var usbDialog: AlertDialog? = null
+    private var usbReceiver: BroadcastReceiver? = null
+
+    private val downloadFolderLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val treeUri = res.data?.data ?: return@registerForActivityResult
+        if (pendingDlPcPath.isBlank() || currentPcBaseUrl.isBlank()) return@registerForActivityResult
+        downloadIntoDocumentTree(treeUri, pendingDlPcPath, pendingDlName, pendingDlIsDir)
+    }
 
     private val folderPickerLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val treeUri = res.data?.data ?: return@registerForActivityResult
@@ -124,7 +140,7 @@ class MainActivity : AppCompatActivity() {
         }
         when (act) {
             "qr" -> if (qrFrame != null && !qrCameraActive) startInlineQrScanner()
-            "cam" -> startNativeCam()
+            "cam" -> startNativeCam(pendingCamFacing)
             "mic" -> startNativeMic()
         }
     }
@@ -151,7 +167,7 @@ class MainActivity : AppCompatActivity() {
             val proj = mpm.getMediaProjection(res.resultCode, res.data!!)
             if (proj != null) {
                 screenCapture?.stop()
-                screenCapture = PhoneScreenCapture(proj, currentPcBaseUrl, currentPcToken).apply { start(18) }
+                screenCapture = PhoneScreenCapture(proj, currentPcBaseUrl, currentPcToken).apply { start(18, captureAudio = true) }
                 Toast.makeText(this, "Phone Screen Share LIVE on PC", Toast.LENGTH_SHORT).show()
             }
         } else {
@@ -186,25 +202,6 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface fun getDeviceName(): String = "${Build.MANUFACTURER} ${Build.MODEL}"
 
         @JavascriptInterface
-        fun performRemoteControl(jsonStr: String) {
-            val svc = SyncoraAccessibilityService.instance ?: return
-            try {
-                val obj = JSONObject(jsonStr)
-                when (obj.optString("action").lowercase()) {
-                    "tap" -> svc.performTap(obj.optDouble("x", 0.5).toFloat(), obj.optDouble("y", 0.5).toFloat())
-                    "swipe" -> svc.performSwipe(
-                        obj.optDouble("x1", 0.5).toFloat(),
-                        obj.optDouble("y1", 0.7).toFloat(),
-                        obj.optDouble("x2", 0.5).toFloat(),
-                        obj.optDouble("y2", 0.3).toFloat(),
-                        obj.optLong("duration", 220L)
-                    )
-                    "back", "home", "recents", "notifications" -> svc.performSystemAction(obj.optString("action"))
-                }
-            } catch (_: Exception) {}
-        }
-
-        @JavascriptInterface
         fun setCameraShare(enabled: Boolean) {
             runOnUiThread {
                 if (enabled) {
@@ -222,10 +219,33 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun setCameraFacing(facing: String) {
+        fun setCameraLens(facing: String, enabled: Boolean) {
             runOnUiThread {
-                avStreamer?.switchCamera(this@MainActivity, facing)
-                Toast.makeText(this@MainActivity, "Switched to ${facing.uppercase()} camera", Toast.LENGTH_SHORT).show()
+                val target = facing.lowercase()
+                if (enabled) {
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        startNativeCam(target)
+                    } else {
+                        pendingCamFacing = target
+                        pendingPermAction = "cam"
+                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                } else {
+                    avStreamer?.stopCameraStream(target)
+                    val anyOn = avStreamer?.isAnyCameraRunning() == true
+                    notifyWebAv("cam", anyOn, "${target.uppercase()} camera stopped")
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun downloadToChosenFolder(pcPath: String, itemName: String, isDir: Boolean) {
+            runOnUiThread {
+                pendingDlPcPath = pcPath
+                pendingDlName = itemName
+                pendingDlIsDir = isDir
+                Toast.makeText(this@MainActivity, "Choose folder to save $itemName", Toast.LENGTH_SHORT).show()
+                downloadFolderLauncher.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE))
             }
         }
 
@@ -326,6 +346,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        registerUsbWatcher()
         handleIncomingIntent(intent)
     }
 
@@ -382,21 +403,27 @@ class MainActivity : AppCompatActivity() {
         otpPolling.set(false)
         screenCapture?.stop()
         avStreamer?.stopAll()
+        usbDialog?.dismiss()
+        try { usbReceiver?.let { unregisterReceiver(it) } } catch (_: Exception) {}
         pendingDialog?.dismiss()
         super.onDestroy()
     }
 
     private fun getOrCreateAvStreamer(): CameraMicStreamer? {
         if (currentPcBaseUrl.isBlank()) return null
-        if (avStreamer == null) avStreamer = CameraMicStreamer(currentPcBaseUrl, currentPcToken)
+        if (avStreamer == null) {
+            avStreamer = CameraMicStreamer(currentPcBaseUrl, currentPcToken) { notice ->
+                runOnUiThread { Toast.makeText(this, notice, Toast.LENGTH_LONG).show() }
+            }
+        }
         return avStreamer
     }
 
-    private fun startNativeCam() {
+    private fun startNativeCam(facing: String = "front") {
         val st = getOrCreateAvStreamer()
         if (st == null) { notifyWebAv("cam", false, "Not connected to PC"); return }
-        st.startCameraStream(this)
-        notifyWebAv("cam", true, "Camera LIVE on PC")
+        st.startCameraStream(this, facing)
+        notifyWebAv("cam", true, "${facing.uppercase()} camera LIVE on PC")
     }
 
     private fun startNativeMic() {
@@ -543,21 +570,6 @@ class MainActivity : AppCompatActivity() {
         ipRow.addView(ipInput)
         ipRow.addView(connectBtn)
         ipCard.addView(ipRow)
-        val usbBtn = Button(this).apply {
-            text = "USB Connect (No Wi-Fi • 127.0.0.1)"
-            isAllCaps = false
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#38bdf8"))
-            background = roundedBg("#112136", 12, "#1f3a5c", 1)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-            setOnClickListener { handleUsbConnectTap() }
-        }
-        ipCard.addView(usbBtn)
         root.addView(ipCard)
 
         // 3. CENTER: INLINE SQUARE QR SCANNER BOX (Camera OFF until tapped, stays Portrait Y-axis!)
@@ -658,6 +670,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(scroll)
 
         scanLanPcs()
+        checkUsbAndPrompt()
     }
 
     private fun startInlineQrScanner() {
@@ -667,8 +680,8 @@ class MainActivity : AppCompatActivity() {
         val bv = DecoratedBarcodeView(this).apply {
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             barcodeView.previewScalingStrategy = CenterCropStrategy()
-            scaleX = 2.5f
-            scaleY = 2.5f
+            scaleX = 3.0f
+            scaleY = 3.0f
             statusView?.visibility = View.GONE
             setOnClickListener { stopInlineQrScanner() }
         }
@@ -695,6 +708,172 @@ class MainActivity : AppCompatActivity() {
         }
         inlineScanner = null
         qrPlaceholder?.visibility = View.VISIBLE
+    }
+
+    private fun registerUsbWatcher() {
+        if (usbReceiver != null) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction("android.hardware.usb.action.USB_STATE")
+        }
+        val rcv = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val act = intent?.action ?: return
+                if (act == Intent.ACTION_POWER_DISCONNECTED) {
+                    usbPromptShownForPlug = false
+                    usbDialog?.dismiss()
+                } else if (act == "android.hardware.usb.action.USB_STATE") {
+                    val connected = intent.getBooleanExtra("connected", false)
+                    if (!connected) {
+                        usbPromptShownForPlug = false
+                        usbDialog?.dismiss()
+                    } else if (webView == null) {
+                        checkUsbAndPrompt()
+                    }
+                } else if (act == Intent.ACTION_POWER_CONNECTED && webView == null) {
+                    checkUsbAndPrompt()
+                }
+            }
+        }
+        usbReceiver = rcv
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(rcv, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(rcv, filter)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun isUsbCablePlugged(): Boolean {
+        return try {
+            val st = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val plugged = st?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1) ?: -1
+            plugged == BatteryManager.BATTERY_PLUGGED_USB
+        } catch (_: Exception) { false }
+    }
+
+    private fun checkUsbAndPrompt() {
+        if (webView != null || usbPromptShownForPlug) return
+        if (!isUsbCablePlugged()) return
+        ioExecutor.execute {
+            val info = httpGetJson("http://127.0.0.1:8765/api/info")
+            val pcName = info?.optString("pc_name", "")?.ifBlank { info.optString("hostname", "PC") } ?: ""
+            if (pcName.isNotBlank() && webView == null && !usbPromptShownForPlug) {
+                usbPromptShownForPlug = true
+                runOnUiThread {
+                    if (webView != null || isFinishing) return@runOnUiThread
+                    usbDialog?.dismiss()
+                    usbDialog = AlertDialog.Builder(this)
+                        .setTitle("USB Connected")
+                        .setMessage("Connect to $pcName via USB cable?")
+                        .setNegativeButton("Later", null)
+                        .setPositiveButton("Connect to USB") { _, _ ->
+                            startApprovalPairing("http://127.0.0.1:8765", "ip")
+                        }
+                        .create()
+                    usbDialog?.show()
+                }
+            }
+        }
+    }
+
+    private fun downloadIntoDocumentTree(treeUri: Uri, pcPath: String, itemName: String, isDir: Boolean) {
+        Toast.makeText(this, "Downloading $itemName...", Toast.LENGTH_SHORT).show()
+        ioExecutor.execute {
+            try {
+                val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+                val dirCache = hashMapOf("" to rootDocUri)
+
+                fun ensureSubDir(relPath: String): Uri {
+                    val norm = relPath.trim('/').replace("\\", "/")
+                    if (norm.isEmpty()) return rootDocUri
+                    dirCache[norm]?.let { return it }
+                    val parts = norm.split("/").filter { it.isNotEmpty() }
+                    var curKey = ""
+                    var curUri = rootDocUri
+                    for (seg in parts) {
+                        curKey = if (curKey.isEmpty()) seg else "$curKey/$seg"
+                        val cached = dirCache[curKey]
+                        if (cached != null) {
+                            curUri = cached
+                        } else {
+                            val created = DocumentsContract.createDocument(
+                                contentResolver, curUri, DocumentsContract.Document.MIME_TYPE_DIR, seg
+                            ) ?: curUri
+                            dirCache[curKey] = created
+                            curUri = created
+                        }
+                    }
+                    return curUri
+                }
+
+                fun streamOneFile(remotePath: String, parentUri: Uri, fileName: String): Boolean {
+                    val qP = URLEncoder.encode(remotePath, "UTF-8")
+                    val qT = URLEncoder.encode(currentPcToken, "UTF-8")
+                    val conn = (URL("$currentPcBaseUrl/api/files/download?path=$qP&token=$qT").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"; connectTimeout = 8000; readTimeout = 60000
+                    }
+                    if (conn.responseCode !in 200..299) { conn.disconnect(); return false }
+                    val mime = conn.contentType?.substringBefore(';') ?: "application/octet-stream"
+                    val outUri = DocumentsContract.createDocument(contentResolver, parentUri, mime, fileName)
+                        ?: run { conn.disconnect(); return false }
+                    conn.inputStream.use { ins ->
+                        contentResolver.openOutputStream(outUri)?.use { outs ->
+                            ins.copyTo(outs, 262144)
+                        }
+                    }
+                    conn.disconnect()
+                    return true
+                }
+
+                if (!isDir) {
+                    val ok = streamOneFile(pcPath, rootDocUri, itemName)
+                    runOnUiThread {
+                        Toast.makeText(this, if (ok) "Saved $itemName!" else "Download failed", Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    val qP = URLEncoder.encode(pcPath, "UTF-8")
+                    val qT = URLEncoder.encode(currentPcToken, "UTF-8")
+                    val tree = httpGetJson("$currentPcBaseUrl/api/files/tree?path=$qP&token=$qT")
+                    if (tree == null || !tree.optBoolean("ok", false)) {
+                        runOnUiThread { Toast.makeText(this, "Failed to read PC folder", Toast.LENGTH_LONG).show() }
+                        return@execute
+                    }
+                    val folderRoot = tree.optString("root_name", itemName).ifBlank { itemName }
+                    ensureSubDir(folderRoot)
+                    val dirsArr = tree.optJSONArray("dirs")
+                    if (dirsArr != null) {
+                        for (i in 0 until dirsArr.length()) {
+                            val dRel = dirsArr.optString(i, "")
+                            if (dRel.isNotBlank()) ensureSubDir("$folderRoot/$dRel")
+                        }
+                    }
+                    val filesArr = tree.optJSONArray("files")
+                    val total = filesArr?.length() ?: 0
+                    var okCount = 0
+                    if (filesArr != null) {
+                        for (i in 0 until total) {
+                            val fObj = filesArr.getJSONObject(i)
+                            val fRemote = fObj.getString("path")
+                            val fRel = fObj.getString("rel")
+                            val fName = fObj.getString("name")
+                            val parentRel = if (fRel.contains('/')) "$folderRoot/${fRel.substringBeforeLast('/')}" else folderRoot
+                            val parentUri = ensureSubDir(parentRel)
+                            if (streamOneFile(fRemote, parentUri, fName)) okCount++
+                        }
+                    }
+                    runOnUiThread {
+                        Toast.makeText(this, "Saved folder $folderRoot ($okCount/$total files)!", Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, "Download error: ${e.message}", Toast.LENGTH_LONG).show() }
+            }
+        }
     }
 
     private fun handleUsbConnectTap() {
@@ -758,10 +937,10 @@ class MainActivity : AppCompatActivity() {
                     val qTok  = URLEncoder.encode(currentPcToken, "UTF-8")
                     val conn = (URL("$currentPcBaseUrl/api/files/upload?path=$qPath&filename=$qName&relpath=$qRel&token=$qTok").openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"; doOutput = true; connectTimeout = 8000; readTimeout = 30000
-                        setChunkedStreamingMode(65536)
+                        setChunkedStreamingMode(262144)
                     }
                     contentResolver.openInputStream(u)?.use { ins ->
-                        conn.outputStream.use { outs -> ins.copyTo(outs, 65536) }
+                        conn.outputStream.use { outs -> ins.copyTo(outs, 262144) }
                     }
                     if (conn.responseCode in 200..299) ok++
                     conn.disconnect()
@@ -887,7 +1066,7 @@ class MainActivity : AppCompatActivity() {
             val res = httpPostJson("$baseUrl/api/pair/request", req.toString())
             runOnUiThread {
                 val reqId = res?.optString("req_id", "") ?: ""
-                if (reqId.isBlank()) showConnectionFailed("Could not reach ${pc.name}")
+                if (reqId.isBlank()) showConnectionFailed("Could not reach ${pc.name}\n$lastHttpError")
                 else showTelegramOtpDialog(baseUrl, pc.name, reqId)
             }
         }
@@ -1028,7 +1207,7 @@ class MainActivity : AppCompatActivity() {
             val res = httpPostJson("$baseUrl/api/pair/request", req.toString())
             val reqId = res?.optString("req_id", "") ?: ""
             if (reqId.isBlank()) {
-                runOnUiThread { pendingDialog?.dismiss(); showConnectionFailed("Could not reach PC at $baseUrl") }
+                runOnUiThread { pendingDialog?.dismiss(); showConnectionFailed("Could not reach PC at $baseUrl\n$lastHttpError") }
                 return@execute
             }
             val deadline = System.currentTimeMillis() + 45_000L
@@ -1177,28 +1356,59 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    @Volatile private var lastHttpError: String = ""
+
     private fun httpPostJson(urlStr: String, jsonBody: String): JSONObject? {
         return try {
+            val bodyBytes = jsonBody.toByteArray(Charsets.UTF_8)
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"; connectTimeout = 4000; readTimeout = 4000; doOutput = true
-                setRequestProperty("Content-Type", "application/json")
+                requestMethod = "POST"
+                connectTimeout = 6000
+                readTimeout = 6000
+                doOutput = true
+                useCaches = false
+                setFixedLengthStreamingMode(bodyBytes.size)
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Connection", "close")
             }
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(jsonBody) }
-            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-            val text = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            conn.outputStream.use { it.write(bodyBytes) }
+            val code = conn.responseCode
+            val stream = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            val text = if (stream != null) BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() } else ""
             conn.disconnect()
-            JSONObject(text)
-        } catch (_: Exception) { null }
+            if (text.isBlank()) { lastHttpError = "Empty HTTP $code"; return null }
+            val trimmed = text.trim()
+            if (!trimmed.startsWith("{")) {
+                lastHttpError = "HTTP $code: ${trimmed.take(140)}"
+                return null
+            }
+            val obj = JSONObject(trimmed)
+            if (obj.has("error") && !obj.has("req_id") && !obj.optBoolean("ok", false)) {
+                lastHttpError = obj.optString("error")
+                return null
+            }
+            lastHttpError = ""
+            obj
+        } catch (e: Exception) {
+            lastHttpError = "${e.javaClass.simpleName}: ${e.message ?: "error"}"
+            null
+        }
     }
 
     private fun httpGetJson(urlStr: String): JSONObject? {
         return try {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"; connectTimeout = 4000; readTimeout = 4000
+                requestMethod = "GET"
+                connectTimeout = 6000
+                readTimeout = 6000
+                useCaches = false
+                setRequestProperty("Connection", "close")
             }
-            val text = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = if (stream != null) BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() } else ""
             conn.disconnect()
-            JSONObject(text)
+            if (text.isBlank()) null else JSONObject(text)
         } catch (_: Exception) { null }
     }
 

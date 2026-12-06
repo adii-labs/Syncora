@@ -1,8 +1,8 @@
 @echo off
-title Syncora v1.0.0 - Phone <-> PC Companion
+title Syncora v1.0.0 - Phone to PC Companion
 cd /d "%~dp0"
 echo ========================================================
-echo    Starting SYNCORA v1.0.0 — Phone ^<--^> PC Companion
+echo    Starting SYNCORA v1.0.0 - Phone to PC Companion
 echo ========================================================
 echo.
 where python >nul 2>nul
