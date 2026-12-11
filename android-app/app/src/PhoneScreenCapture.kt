@@ -28,8 +28,8 @@ class PhoneScreenCapture(
     private val projection: MediaProjection,
     private val pcBaseUrl: String,
     private val token: String,
-    private val width: Int = 720,
-    private val height: Int = 1280,
+    private var width: Int = 720,
+    private var height: Int = 1280,
     private val densityDpi: Int = 200
 ) {
     private var virtualDisplay: VirtualDisplay? = null
@@ -41,6 +41,8 @@ class PhoneScreenCapture(
 
     fun start(maxFps: Int = 18, captureAudio: Boolean = true) {
         if (running.getAndSet(true)) return
+        val dm = android.content.res.Resources.getSystem().displayMetrics
+        if (dm.widthPixels > dm.heightPixels) { width = 1280; height = 720 } else { width = 720; height = 1280 }
         val minIntervalMs = 1000L / maxFps.coerceIn(4, 24)
         handlerThread = HandlerThread("SyncoraMirrorThread").apply { start() }
         val handler = Handler(handlerThread!!.looper)
@@ -88,6 +90,7 @@ class PhoneScreenCapture(
     @SuppressLint("MissingPermission")
     private fun startInternalAudio() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (android.content.pm.PackageManager.PERMISSION_GRANTED != android.os.Process.myPid().let { 0 }) { /* guarded below */ }
         val sr = 22050
         audioThread = Thread {
             var recorder: AudioRecord? = null

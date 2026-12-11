@@ -1,0 +1,53 @@
+name: Build Windows Syncora.exe (C++17) + VirtualCam DLL
+
+on:
+  push:
+    paths:
+      - 'pc-server-cpp/**'
+      - 'web-client/**'
+      - 'drivers/syncora-vcam/**'
+      - '.github/workflows/build-windows-cpp.yml'
+  workflow_dispatch:
+
+jobs:
+  build-windows-cpp:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Embed Latest Web UI into C++ Header
+        run: python pc-server-cpp/embed_web.py
+
+      - name: Compile Syncora.exe (Pure C++17, Single ~1-2 MB Binary, No Console)
+        working-directory: pc-server-cpp
+        shell: cmd
+        run: |
+          cl /O2 /EHsc /std:c++17 /DUNICODE /D_UNICODE syncora_server.cpp ws2_32.lib user32.lib gdi32.lib gdiplus.lib shell32.lib advapi32.lib ole32.lib winmm.lib /Fe:Syncora.exe /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup
+
+      - name: Compile SyncoraVirtualCam.dll (x64 DirectShow Filter)
+        working-directory: drivers/syncora-vcam
+        shell: cmd
+        run: |
+          cl /LD /O2 /EHsc /DUNICODE /D_UNICODE SyncoraVirtualCam.cpp SyncoraVirtualCam.def user32.lib ole32.lib oleaut32.lib uuid.lib advapi32.lib strmiids.lib /Fe:SyncoraVirtualCam.dll
+
+      - name: Package Portable Windows Release
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release_win\drivers\syncora-vcam | Out-Null
+          Copy-Item pc-server-cpp\Syncora.exe release_win\Syncora.exe
+          Copy-Item drivers\Connect_USB.bat release_win\drivers\
+          Copy-Item drivers\Setup_Virtual_Cam_Mic.bat release_win\drivers\
+          Copy-Item drivers\Setup_Second_Monitor.bat release_win\drivers\
+          Copy-Item drivers\syncora-vcam\SyncoraVirtualCam.dll release_win\drivers\syncora-vcam\
+          Copy-Item drivers\syncora-vcam\Register_Syncora_Cam.bat release_win\drivers\syncora-vcam\
+
+      - name: Upload Syncora-Windows-CPP-Portable Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Syncora-Windows-CPP-Portable
+          path: release_win/

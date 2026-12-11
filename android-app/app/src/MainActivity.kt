@@ -178,6 +178,21 @@ class MainActivity : AppCompatActivity() {
     inner class SyncoraNativeBridge {
         @JavascriptInterface fun getPhoneServerUrl(): String = SyncoraBridgeService.serverUrl
         @JavascriptInterface fun getPhoneServerToken(): String = SyncoraBridgeService.currentToken
+        @JavascriptInterface fun hasAllFilesAccess(): Boolean =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) android.os.Environment.isExternalStorageManager() else true
+        @JavascriptInterface fun requestAllFilesAccess() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !android.os.Environment.isExternalStorageManager()) {
+                runOnUiThread {
+                    try {
+                        val intent = Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                        intent.data = Uri.parse("package:$packageName")
+                        startActivity(intent)
+                    } catch (_: Exception) {
+                        startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    }
+                }
+            }
+        }
         @JavascriptInterface
         fun setPhoneClipboard(text: String) {
             if (text.isBlank() || text == lastClipText) return

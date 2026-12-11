@@ -131,6 +131,7 @@
           <div><strong style="font-size:14px;">Allow Phone to Browse PC Drives</strong><div id="fileScopeLabel" style="font-size:11px;color:var(--muted);">OFF</div></div>
           <label class="switch"><input type="checkbox" id="pcFilesToggle" onchange="saveFileSettings()"><span class="slider"></span></label>
         </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08)"><span style="font-size:13px;color:#cbd5e1">Start Syncora with PC Boot</span><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="startupToggle" onchange="toggleStartup(this.checked)"><span id="startupLabel" style="font-size:12px;color:#94a3b8">OFF</span></label></div>
         <select class="scope-select" id="scopeSelect" onchange="saveFileSettings()">
           <option value="all_drives">All PC Drives (C:\, D:\, E:\ ...)</option>
           <option value="home">User Home Folder Only</option>
@@ -452,6 +453,29 @@ async function init() {
   connectDashWs();
 }
 init();
+
+async function toggleStartup(en){
+  try {
+    const r = await (await fetch('/api/startup', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({enabled:!!en})})).json();
+    const cb = document.getElementById('startupToggle');
+    const lb = document.getElementById('startupLabel');
+    if (cb) cb.checked = !!r.enabled;
+    if (lb) lb.textContent = r.enabled ? 'ON' : 'OFF';
+  } catch(e){}
+}
+async function setMicGain(val, muted){
+  try {
+    await fetch('/api/av/mic-settings', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({gain: parseFloat(val)||1.0, muted: !!muted})});
+  } catch(e){}
+}
+(function syncStartupUI(){
+  fetch('/api/startup').then(r=>r.json()).then(d=>{
+    const cb = document.getElementById('startupToggle');
+    const lb = document.getElementById('startupLabel');
+    if (cb) cb.checked = !!d.enabled;
+    if (lb) lb.textContent = d.enabled ? 'ON' : 'OFF';
+  }).catch(()=>{});
+})();
 </script>
 </body>
 </html>
