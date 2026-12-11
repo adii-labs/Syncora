@@ -34,12 +34,12 @@ jobs:
       - name: Prepare Syncora APK
         run: |
           mkdir -p dist
-          cp android-app/app/build/outputs/apk/debug/app-debug.apk dist/Syncora-v1.0.0.apk
-          ls -lh dist/Syncora-v1.0.0.apk
+          cp android-app/app/build/outputs/apk/debug/app-debug.apk dist/Syncora-v2.1.0.apk
+          ls -lh dist/Syncora-v2.1.0.apk
 
-      - name: Upload Syncora-v1.0.0.apk Artifact
+      - name: Upload Syncora-v2.1.0.apk Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Syncora-v1.0.0-Android-APK
-          path: dist/Syncora-v1.0.0.apk
+          name: Syncora-v2.1.0-Android-APK
+          path: dist/Syncora-v2.1.0.apk
           retention-days: 90

@@ -239,7 +239,13 @@ public:
         std::error_code ec;
         for (const auto& de : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
             std::string nm = de.path().filename().string();
-            if (!show_hidden && !nm.empty() && nm[0] == '.') continue;
+            if (!show_hidden) {
+                if (!nm.empty() && (nm[0] == '.' || nm[0] == '$')) continue;
+#ifdef _WIN32
+                DWORD attrs = GetFileAttributesW(de.path().c_str());
+                if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) continue;
+#endif
+            }
             bool is_d = de.is_directory(ec);
             int64_t sz = is_d ? 0 : static_cast<int64_t>(de.file_size(ec));
             if (ec) { sz = 0; ec.clear(); }
@@ -284,22 +290,32 @@ public:
         fs::path root;
         std::string err;
         if (!resolve_safe(req_path, root, err)) { resp["error"] = err; return resp; }
+        Json dirs = Json::array();
         Json files = Json::array();
         std::error_code ec;
         for (const auto& de : fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec)) {
-            if (de.is_regular_file(ec)) {
-                auto rel = fs::relative(de.path(), root, ec).generic_string();
+            auto rel = fs::relative(de.path(), root, ec).generic_string();
+            if (ec || rel.empty()) { ec.clear(); continue; }
+            if (de.is_directory(ec)) {
+                dirs.push(rel);
+            } else if (de.is_regular_file(ec)) {
                 Json f = Json::object();
+                f["rel"] = rel;
                 f["relpath"] = rel;
+                f["name"] = de.path().filename().string();
                 f["path"] = de.path().string();
                 f["size"] = static_cast<int64_t>(de.file_size(ec));
                 files.push(std::move(f));
-                if (files.arr.size() >= 2000) break;
+                if (files.arr.size() >= 3000) break;
             }
         }
+        std::string rname = root.filename().string();
+        if (rname.empty()) rname = "Folder";
         resp["ok"] = true;
         resp["root"] = root.string();
-        resp["name"] = root.filename().string();
+        resp["root_name"] = rname;
+        resp["name"] = rname;
+        resp["dirs"] = std::move(dirs);
         resp["files"] = std::move(files);
         return resp;
     }

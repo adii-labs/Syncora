@@ -109,8 +109,15 @@ inline bool recv_exact(sock_t s, void* buf, size_t len) {
 }
 
 inline std::string get_hostname() {
+#ifdef _WIN32
     char buf[256] = {};
-    if (gethostname(buf, sizeof(buf) - 1) == 0 && buf[0]) return std::string(buf);
+    DWORD sz = sizeof(buf) - 1;
+    if (GetComputerNameExA(ComputerNameDnsHostname, buf, &sz) && buf[0]) return std::string(buf);
+    sz = sizeof(buf) - 1;
+    if (GetComputerNameA(buf, &sz) && buf[0]) return std::string(buf);
+#endif
+    char hbuf[256] = {};
+    if (gethostname(hbuf, sizeof(hbuf) - 1) == 0 && hbuf[0]) return std::string(hbuf);
     return "Syncora-PC";
 }
 
@@ -167,6 +174,20 @@ inline std::filesystem::path get_config_dir() {
 
 inline void open_browser_url(const std::string& url) {
 #ifdef _WIN32
+    // Launch as a standalone frameless Desktop App window (no tabs / no URL bar!)
+    const char* browsers[] = {
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"
+    };
+    std::string args = "--app=" + url + " --window-size=1180,780 --disable-extensions";
+    for (const char* b : browsers) {
+        if (GetFileAttributesA(b) != INVALID_FILE_ATTRIBUTES) {
+            ShellExecuteA(nullptr, "open", b, args.c_str(), nullptr, SW_SHOWNORMAL);
+            return;
+        }
+    }
     ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #elif defined(__APPLE__)
     std::string cmd = "open \"" + url + "\" >/dev/null 2>&1 &";
@@ -330,15 +351,26 @@ inline std::vector<uint8_t> capture_screen_jpeg(int monitor_idx = 0, int max_w =
     HBITMAP hBmp = CreateCompatibleBitmap(hScreen, dw, dh);
     HGDIOBJ old = SelectObject(hMem, hBmp);
     SetStretchBltMode(hMem, HALFTONE);
-    StretchBlt(hMem, 0, 0, dw, dh, hScreen, m.left, m.top, sw, sh, SRCCOPY | CAPTUREBLT);
+    // Use clean SRCCOPY (without CAPTUREBLT) so Windows hardware cursor NEVER blinks/flickers!
+    StretchBlt(hMem, 0, 0, dw, dh, hScreen, m.left, m.top, sw, sh, SRCCOPY);
 
-    // Draw cursor on captured screen
+    // Draw a safe copy of the cursor onto offscreen bitmap (never touches live hardware cursor)
     CURSORINFO ci{}; ci.cbSize = sizeof(ci);
-    if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING)) {
+    if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor) {
         int cx = (ci.ptScreenPos.x - m.left) * dw / sw;
         int cy = (ci.ptScreenPos.y - m.top) * dh / sh;
         if (cx >= 0 && cy >= 0 && cx < dw && cy < dh) {
-            DrawIconEx(hMem, cx, cy, ci.hCursor, 0, 0, 0, nullptr, DI_NORMAL);
+            HICON hc = CopyIcon(ci.hCursor);
+            if (hc) {
+                ICONINFO ii{};
+                if (GetIconInfo(hc, &ii)) {
+                    DrawIconEx(hMem, cx - static_cast<int>(ii.xHotspot), cy - static_cast<int>(ii.yHotspot),
+                               hc, 0, 0, 0, nullptr, DI_NORMAL);
+                    if (ii.hbmMask) DeleteObject(ii.hbmMask);
+                    if (ii.hbmColor) DeleteObject(ii.hbmColor);
+                }
+                DestroyIcon(hc);
+            }
         }
     }
 
@@ -473,31 +505,22 @@ public:
 #endif
     }
 
-    void touch_abs(double nx, double ny, const std::string& action, int mon_idx = 0) {
+    void touch_abs(double nx, double ny, const std::string& action, const std::string& button = "left", int mon_idx = 0) {
 #ifdef _WIN32
         auto mons = list_monitors();
         if (mon_idx < 0 || mon_idx >= static_cast<int>(mons.size())) mon_idx = 0;
         const auto& m = mons[mon_idx];
-        int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        int vw = std::max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
-        int vh = std::max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
         int px = m.left + static_cast<int>(std::clamp(nx, 0.0, 1.0) * m.width());
         int py = m.top + static_cast<int>(std::clamp(ny, 0.0, 1.0) * m.height());
-        LONG ax = static_cast<LONG>((px - vx) * 65535LL / vw);
-        LONG ay = static_cast<LONG>((py - vy) * 65535LL / vh);
-        INPUT inp{};
-        inp.type = INPUT_MOUSE;
-        inp.mi.dx = ax; inp.mi.dy = ay;
-        inp.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
-        SendInput(1, &inp, sizeof(inp));
-        if (action == "click" || action == "tap") mouse_btn("left", "click");
+        SetCursorPos(px, py);
+        std::string b = (button == "right") ? "right" : "left";
+        if (action == "click" || action == "tap") mouse_btn(b, "click");
         else if (action == "rclick") mouse_btn("right", "click");
-        else if (action == "dblclick") mouse_btn("left", "dblclick");
-        else if (action == "down") mouse_btn("left", "down");
-        else if (action == "up") mouse_btn("left", "up");
+        else if (action == "dblclick") mouse_btn(b, "dblclick");
+        else if (action == "down") mouse_btn(b, "down");
+        else if (action == "up") mouse_btn(b, "up");
 #else
-        (void)nx; (void)ny; (void)action; (void)mon_idx;
+        (void)nx; (void)ny; (void)action; (void)button; (void)mon_idx;
 #endif
     }
 
@@ -802,15 +825,168 @@ public:
     }
 };
 
-// ---------------- Native Windows System Tray & Pairing Notifications ----------------
+// ---------------- Native Sleek Dark Always-on-Top Win32 Corner Popup ----------------
+#ifdef _WIN32
+struct SyncoraPopupCtx {
+    std::string title;
+    std::string subtitle;
+    std::string otp;
+    bool is_otp = false;
+    bool decided = false;
+    bool approved = false;
+    std::function<void(bool)> on_decision;
+    RECT rc_ok{};
+    RECT rc_cancel{};
+};
+
+inline void show_sleek_win32_popup(SyncoraPopupCtx* ctx) {
+    static const wchar_t* CLS = L"SyncoraDarkPopupWnd";
+    static std::once_flag reg_once;
+    std::call_once(reg_once, []() {
+        WNDCLASSW wc{};
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = CLS;
+        wc.hCursor = LoadCursorW(nullptr, IDC_HAND);
+        wc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
+            auto* c = reinterpret_cast<SyncoraPopupCtx*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+            if (msg == WM_CREATE) {
+                auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+                SetTimer(hwnd, 1, 90000, nullptr);
+                return 0;
+            }
+            if (msg == WM_TIMER) {
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            if (msg == WM_PAINT && c) {
+                PAINTSTRUCT ps{};
+                HDC hdc = BeginPaint(hwnd, &ps);
+                RECT rc{}; GetClientRect(hwnd, &rc);
+                HBRUSH bg = CreateSolidBrush(RGB(15, 23, 42));
+                FillRect(hdc, &rc, bg);
+                DeleteObject(bg);
+
+                // Glowing cyan border + top accent bar
+                HPEN pen = CreatePen(PS_SOLID, 2, RGB(56, 189, 248));
+                HGDIOBJ oldP = SelectObject(hdc, pen);
+                HGDIOBJ oldB = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                Rectangle(hdc, 1, 1, rc.right - 1, rc.bottom - 1);
+                SelectObject(hdc, oldP); SelectObject(hdc, oldB); DeleteObject(pen);
+                RECT bar{2, 2, rc.right - 2, 6};
+                HBRUSH acc = CreateSolidBrush(RGB(56, 189, 248));
+                FillRect(hdc, &bar, acc); DeleteObject(acc);
+
+                SetBkMode(hdc, TRANSPARENT);
+                HFONT fTitle = CreateFontW(20, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+                HFONT fBody  = CreateFontW(15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+                HFONT fOtp   = CreateFontW(34, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Consolas");
+                HFONT fBtn   = CreateFontW(15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+
+                SetTextColor(hdc, RGB(248, 250, 252));
+                SelectObject(hdc, fTitle);
+                RECT rT{18, 16, rc.right - 18, 42};
+                DrawTextA(hdc, c->title.c_str(), -1, &rT, DT_LEFT | DT_SINGLELINE);
+
+                SetTextColor(hdc, RGB(148, 163, 184));
+                SelectObject(hdc, fBody);
+                RECT rS{18, 44, rc.right - 18, 86};
+                DrawTextA(hdc, c->subtitle.c_str(), -1, &rS, DT_LEFT | DT_WORDBREAK);
+
+                if (c->is_otp) {
+                    RECT rBox{18, 84, rc.right - 18, 134};
+                    HBRUSH ob = CreateSolidBrush(RGB(30, 41, 59));
+                    FillRect(hdc, &rBox, ob); DeleteObject(ob);
+                    SetTextColor(hdc, RGB(56, 189, 248));
+                    SelectObject(hdc, fOtp);
+                    std::string spaced;
+                    for (size_t i = 0; i < c->otp.size(); ++i) { if (i) spaced += " "; spaced += c->otp[i]; }
+                    DrawTextA(hdc, spaced.c_str(), -1, &rBox, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+                    c->rc_ok = {rc.right - 110, rc.bottom - 44, rc.right - 18, rc.bottom - 14};
+                    HBRUSH bb = CreateSolidBrush(RGB(51, 65, 85));
+                    FillRect(hdc, &c->rc_ok, bb); DeleteObject(bb);
+                    SetTextColor(hdc, RGB(241, 245, 249));
+                    SelectObject(hdc, fBtn);
+                    DrawTextA(hdc, "Close", -1, &c->rc_ok, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                } else {
+                    c->rc_ok     = {18, rc.bottom - 48, 185, rc.bottom - 14};
+                    c->rc_cancel = {197, rc.bottom - 48, rc.right - 18, rc.bottom - 14};
+                    HBRUSH bOk = CreateSolidBrush(RGB(16, 185, 129));
+                    HBRUSH bNo = CreateSolidBrush(RGB(239, 68, 68));
+                    FillRect(hdc, &c->rc_ok, bOk);
+                    FillRect(hdc, &c->rc_cancel, bNo);
+                    DeleteObject(bOk); DeleteObject(bNo);
+                    SetTextColor(hdc, RGB(255, 255, 255));
+                    SelectObject(hdc, fBtn);
+                    DrawTextA(hdc, "Connect", -1, &c->rc_ok, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    DrawTextA(hdc, "Cancel", -1, &c->rc_cancel, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
+
+                DeleteObject(fTitle); DeleteObject(fBody); DeleteObject(fOtp); DeleteObject(fBtn);
+                EndPaint(hwnd, &ps);
+                return 0;
+            }
+            if (msg == WM_LBUTTONUP && c) {
+                POINT pt{static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp))};
+                if (PtInRect(&c->rc_ok, pt)) {
+                    c->decided = true; c->approved = true;
+                    DestroyWindow(hwnd);
+                    return 0;
+                }
+                if (!c->is_otp && PtInRect(&c->rc_cancel, pt)) {
+                    c->decided = true; c->approved = false;
+                    DestroyWindow(hwnd);
+                    return 0;
+                }
+            }
+            if (msg == WM_DESTROY) {
+                KillTimer(hwnd, 1);
+                PostQuitMessage(0);
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        };
+        RegisterClassW(&wc);
+    });
+
+    int W = 380, H = ctx->is_otp ? 195 : 155;
+    RECT wa{}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    int x = wa.right - W - 18;
+    int y = wa.bottom - H - 18;
+    HWND hwnd = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW, CLS, L"Syncora Notification",
+        WS_POPUP | WS_VISIBLE, x, y, W, H, nullptr, nullptr, GetModuleHandleW(nullptr), ctx);
+    if (hwnd) {
+        // Apply Windows 11 rounded corners dynamically via dwmapi.dll
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        if (dwm) {
+            using DwmFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+            auto fn = reinterpret_cast<DwmFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"));
+            if (fn) { int pref = 2; fn(hwnd, 33, &pref, sizeof(pref)); }
+            FreeLibrary(dwm);
+        }
+        SetWindowPos(hwnd, HWND_TOPMOST, x, y, W, H, SWP_SHOWWINDOW);
+        MessageBeep(MB_OK);
+        MSG m{};
+        while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    }
+    if (!ctx->is_otp && ctx->on_decision) ctx->on_decision(ctx->decided && ctx->approved);
+    delete ctx;
+}
+#endif
+
 inline void notify_pairing_popup(const std::string& title, const std::string& body, std::function<void(bool)> on_decision) {
 #ifdef _WIN32
-    std::thread([title, body, on_decision]() {
-        MessageBeep(MB_ICONINFORMATION);
-        int res = MessageBoxA(nullptr, body.c_str(), title.c_str(),
-                              MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND);
-        if (on_decision) on_decision(res == IDYES);
-    }).detach();
+    auto* ctx = new SyncoraPopupCtx();
+    ctx->title = title;
+    ctx->subtitle = body;
+    ctx->is_otp = false;
+    ctx->on_decision = std::move(on_decision);
+    std::thread(show_sleek_win32_popup, ctx).detach();
 #else
     (void)title; (void)body; (void)on_decision;
 #endif
@@ -818,12 +994,12 @@ inline void notify_pairing_popup(const std::string& title, const std::string& bo
 
 inline void notify_otp_popup(const std::string& device_name, const std::string& otp) {
 #ifdef _WIN32
-    std::thread([device_name, otp]() {
-        MessageBeep(MB_ICONINFORMATION);
-        std::string msg = "Device: " + device_name + "\n\nEnter this 6-digit Syncora OTP code on your phone:\n\n    " + otp + "\n\n(Expires in 2 minutes)";
-        MessageBoxA(nullptr, msg.c_str(), "Syncora — Pairing OTP Code",
-                    MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
-    }).detach();
+    auto* ctx = new SyncoraPopupCtx();
+    ctx->title = "Syncora — 6-Digit Pairing OTP";
+    ctx->subtitle = "Enter this code on " + device_name + " (valid 2 min):";
+    ctx->otp = otp;
+    ctx->is_otp = true;
+    std::thread(show_sleek_win32_popup, ctx).detach();
 #else
     (void)device_name; (void)otp;
 #endif

@@ -139,7 +139,7 @@ class SyncoraServer {
             Json cfg;
             if (parse_json(raw, cfg) && cfg.type == Json::Object) {
                 if (cfg.has("token") && !cfg.get_str("token").empty()) token_ = cfg.get_str("token");
-                if (cfg.has("pc_name") && !cfg.get_str("pc_name").empty()) pc_name_ = cfg.get_str("pc_name");
+                if (cfg.has("pc_name") && !cfg.get_str("pc_name").empty() && cfg.get_str("pc_name") != "Syncora-PC") pc_name_ = cfg.get_str("pc_name");
                 if (cfg.has("monitor_position")) monitor_pos_ = cfg.get_str("monitor_position", "right");
                 if (cfg.has("file_settings") && cfg["file_settings"].type == Json::Object) {
                     files_.update_settings(cfg["file_settings"]);
@@ -401,7 +401,9 @@ class SyncoraServer {
                 } else if (t == "mouse_scroll") {
                     input_.mouse_scroll(static_cast<int>(msg.get_num("dx")), static_cast<int>(msg.get_num("dy")));
                 } else if (t == "touch_abs") {
-                    input_.touch_abs(msg.get_num("x"), msg.get_num("y"), msg.get_str("action", "tap"),
+                    double tx = msg.has("nx") ? msg.get_num("nx") : msg.get_num("x");
+                    double ty = msg.has("ny") ? msg.get_num("ny") : msg.get_num("y");
+                    input_.touch_abs(tx, ty, msg.get_str("action", "tap"), msg.get_str("button", "left"),
                                      std::max(0, static_cast<int>(msg.get_int("mon", 1)) - 1));
                 } else if (t == "key") {
                     input_.key_tap(msg.get_str("key"));

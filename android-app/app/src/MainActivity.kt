@@ -84,6 +84,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MainActivity : AppCompatActivity() {
 
     private var webView: WebView? = null
+    private var nativeMainUi: SyncoraMainUi? = null
     private val ioExecutor = Executors.newCachedThreadPool()
     private val activePolling = AtomicBoolean(false)
     private val otpPolling = AtomicBoolean(false)
@@ -316,7 +317,7 @@ class MainActivity : AppCompatActivity() {
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
                 webView?.destroy()
-                webView = null
+                nativeMainUi?.destroy(); nativeMainUi = null; webView = null
                 showDarkLauncher()
             }
         }
@@ -376,7 +377,7 @@ class MainActivity : AppCompatActivity() {
         if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
             val uris = extractSharedUris(inIntent)
             if (uris.isNotEmpty()) {
-                if (webView == null) showDarkLauncher()
+                if ((webView == null && nativeMainUi == null)) showDarkLauncher()
                 showShareUploadPicker(uris)
                 return
             }
@@ -384,7 +385,7 @@ class MainActivity : AppCompatActivity() {
         val deepUrl = inIntent?.dataString
         if (!deepUrl.isNullOrBlank() && deepUrl.startsWith("http")) {
             handleQrResult(deepUrl)
-        } else if (webView == null) {
+        } else if ((webView == null && nativeMainUi == null)) {
             showDarkLauncher()
         }
     }
@@ -743,10 +744,10 @@ class MainActivity : AppCompatActivity() {
                     if (!connected) {
                         usbPromptShownForPlug = false
                         usbDialog?.dismiss()
-                    } else if (webView == null) {
+                    } else if ((webView == null && nativeMainUi == null)) {
                         checkUsbAndPrompt()
                     }
-                } else if (act == Intent.ACTION_POWER_CONNECTED && webView == null) {
+                } else if (act == Intent.ACTION_POWER_CONNECTED && (webView == null && nativeMainUi == null)) {
                     checkUsbAndPrompt()
                 }
             }
@@ -776,7 +777,7 @@ class MainActivity : AppCompatActivity() {
         ioExecutor.execute {
             val info = httpGetJson("http://127.0.0.1:8765/api/info")
             val pcName = info?.optString("pc_name", "")?.ifBlank { info.optString("hostname", "PC") } ?: ""
-            if (pcName.isNotBlank() && webView == null && !usbPromptShownForPlug) {
+            if (pcName.isNotBlank() && (webView == null && nativeMainUi == null) && !usbPromptShownForPlug) {
                 usbPromptShownForPlug = true
                 runOnUiThread {
                     if (webView != null || isFinishing) return@runOnUiThread
@@ -1427,9 +1428,9 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) { null }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     private fun openCompanionWebView(baseUrl: String, token: String) {
         stopInlineQrScanner()
+        nativeMainUi?.destroy()
         currentPcBaseUrl = baseUrl
         currentPcToken = token
         getSharedPreferences("syncora", MODE_PRIVATE).edit()
@@ -1437,53 +1438,24 @@ class MainActivity : AppCompatActivity() {
             .putString("last_pc_token", token)
             .apply()
 
-        val wv = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#090c14"))
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            settings.allowFileAccess = true
-            addJavascriptInterface(SyncoraNativeBridge(), "SyncoraNative")
-            webViewClient = WebViewClient()
-            webChromeClient = object : WebChromeClient() {
-                override fun onPermissionRequest(request: PermissionRequest?) {
-                    request?.grant(request.resources)
-                }
-                override fun onShowFileChooser(
-                    webView: WebView?,
-                    filePathCallback: ValueCallback<Array<Uri>>?,
-                    fileChooserParams: FileChooserParams?
-                ): Boolean {
-                    fileChooserCallback?.onReceiveValue(null)
-                    fileChooserCallback = filePathCallback
-                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "*/*"
-                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                    }
-                    filePickerLauncher.launch(Intent.createChooser(intent, "Select file(s) to upload"))
-                    return true
-                }
+        val bridge = SyncoraNativeBridge()
+        val ui = SyncoraMainUi(
+            activity = this,
+            baseUrl = baseUrl,
+            token = token,
+            onDownload = { pcPath, name, isDir -> bridge.downloadToChosenFolder(pcPath, name, isDir) },
+            onUploadFolder = { destDir -> bridge.pickFolderToUpload(destDir) },
+            onCamLens = { facing, en -> bridge.setCameraLens(facing, en) },
+            onMicToggle = { en -> bridge.setMicShare(en) },
+            onMirrorToggle = { en -> bridge.setScreenShare(en) },
+            onRequestAllFiles = { bridge.requestAllFilesAccess() },
+            onDisconnect = {
+                nativeMainUi?.destroy()
+                nativeMainUi = null
+                showDarkLauncher()
             }
-            setDownloadListener { url, _, contentDisposition, mimeType, _ ->
-                try {
-                    val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
-                    val req = DownloadManager.Request(Uri.parse(url)).apply {
-                        setTitle(fileName)
-                        setDescription("Downloading from Syncora PC")
-                        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Syncora/$fileName")
-                    }
-                    val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                    dm.enqueue(req)
-                    Toast.makeText(this@MainActivity, "Downloading $fileName to Downloads/Syncora", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(this@MainActivity, "Download error: ${e.message}", Toast.LENGTH_SHORT).show()
-                }
-            }
-            loadUrl("$baseUrl/?token=$token")
-        }
-        webView = wv
-        setContentView(wv)
+        )
+        nativeMainUi = ui
+        setContentView(ui.buildView())
     }
 }
