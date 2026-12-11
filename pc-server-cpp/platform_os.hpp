@@ -843,8 +843,8 @@ inline bool open_phone_in_explorer(int ftp_port = 2121) {
 inline void start_windows_tray(const std::string& dash_url, int ftp_port, std::function<void()> on_exit) {
 #ifdef _WIN32
     std::thread([dash_url, ftp_port, on_exit]() {
-        constexpr UINT WM_TRAY = WM_USER + 20;
-        constexpr UINT CMD_DASH = 1001, CMD_EXPLORER = 1002, CMD_START = 1003, CMD_EXIT = 1004;
+        static constexpr UINT WM_TRAY = WM_USER + 20;
+        static constexpr UINT CMD_DASH = 1001, CMD_EXPLORER = 1002, CMD_START = 1003, CMD_EXIT = 1004;
         struct TrayState { std::string url; int ftp; std::function<void()> exit_fn; };
         static TrayState st;
         st = {dash_url, ftp_port, on_exit};
